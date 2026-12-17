@@ -1,0 +1,41 @@
+# Zapstore listing for KoreMD, read by `zsp publish` (see .github/workflows/release.yml).
+# zsp takes the APK from the GitHub release of the pushed tag and the
+# release notes from that release's description.
+repository: https://github.com/PYU224/koremd
+release_source: https://github.com/PYU224/koremd
+release_filter: '^v[0-9]+(\.[0-9]+){2,3}$'
+match: '^koremd-v[0-9.]+\.apk$'
+
+name: KoreMD
+summary: A simple Markdown editor with live preview and Wi-Fi Direct sharing
+description: |
+  KoreMD ("Kore MD" means "Is this Markdown?" in Japanese) is a simple Markdown editor.
+  MD also stands for Moldova 🇲🇩: the design uses the colors of the Moldovan flag to
+  support the people of Moldova and the Ukrainian refugees living there.
+
+  **Features**
+
+  - Markdown editor with a toolbar for headings, bold, italic, code and links
+  - Live preview with tables and highlighted code; lines separated by a line break sit
+    closer together than paragraphs separated by a blank line
+  - Send a file to a nearby Android device over Wi-Fi Direct, with no internet connection
+  - Search, import and export files
+  - English and Japanese, adjustable font size and font
+
+  **Privacy**
+
+  - Files are stored only on your device
+  - No account, no data collection, no tracking
+  - Open source (MIT)
+license: MIT
+website: https://github.com/PYU224/koremd
+tags: [markdown, editor, notes, writing, offline]
+
+icon: ./fastlane/metadata/android/en-US/images/icon.png
+images:
+  - ./fastlane/metadata/android/en-US/images/phoneScreenshots/1.png
+  - ./fastlane/metadata/android/en-US/images/phoneScreenshots/2.png
+  - ./fastlane/metadata/android/en-US/images/phoneScreenshots/3.png
+  - ./fastlane/metadata/android/en-US/images/phoneScreenshots/4.png
+  - ./fastlane/metadata/android/en-US/images/phoneScreenshots/5.png
+  - ./fastlane/metadata/android/en-US/images/phoneScreenshots/6.png

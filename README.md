@@ -11,6 +11,12 @@
 
 **Wi-Fi Direct機能を搭載したAndroid用Markdownエディタ**
 
+<p>
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="200" alt="Preview">
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="200" alt="Editor">
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="200" alt="Wi-Fi Direct sharing">
+</p>
+
 [English](#english) | [日本語](#japanese)
 
 </div>
@@ -114,6 +120,22 @@ npx cap open android
 cd android
 ./gradlew assembleRelease
 ```
+
+### 🚢 Releases
+
+Pushing a tag such as `v1.1.13` runs `.github/workflows/release.yml`. It checks that the tag matches the version in `package.json`, `package-lock.json` and `android/app/build.gradle`, builds and signs the APK, creates a GitHub release with that version's notes from `CHANGELOG.md`, and publishes the release to [Zapstore](https://zapstore.dev) using `zapstore.yaml`.
+
+Repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | The release keystore, base64-encoded |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Key alias |
+| `ANDROID_KEY_PASSWORD` | Key password (leave unset if it equals the keystore password) |
+| `ZAPSTORE_SIGN_WITH` | The Nostr `nsec` (or bunker URL) that publishes to Zapstore. Without it, the Zapstore step is skipped |
+
+Store screenshots and the feature graphic are in `fastlane/metadata/android/*/images/`.
 
 ### 📱 Using Wi-Fi Direct Sharing
 
@@ -282,6 +304,22 @@ npx cap open android
 cd android
 ./gradlew assembleRelease
 ```
+
+### 🚢 リリース
+
+`v1.1.13` のようなタグを push すると `.github/workflows/release.yml` が動きます。タグと `package.json`・`package-lock.json`・`android/app/build.gradle` のバージョンが一致するか確認し、APKをビルド・署名して、`CHANGELOG.md` のそのバージョンの内容でGitHubリリースを作成し、`zapstore.yaml` を使って [Zapstore](https://zapstore.dev) に公開します。
+
+リポジトリのSecrets：
+
+| Secret | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | リリース用キーストアをbase64にしたもの |
+| `ANDROID_KEYSTORE_PASSWORD` | キーストアのパスワード |
+| `ANDROID_KEY_ALIAS` | 鍵のエイリアス |
+| `ANDROID_KEY_PASSWORD` | 鍵のパスワード（キーストアと同じなら未設定で可） |
+| `ZAPSTORE_SIGN_WITH` | Zapstoreに公開するNostrの `nsec`（またはbunker URL）。未設定ならZapstoreへの公開は行いません |
+
+ストア用のスクリーンショットとフィーチャーグラフィックは `fastlane/metadata/android/*/images/` にあります。
 
 ### 📱 Wi-Fi Direct機能の使い方
 
