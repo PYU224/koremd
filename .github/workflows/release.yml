@@ -1,0 +1,174 @@
+name: Release
+
+# Push a tag such as v1.1.13 to build a signed APK, attach it to a GitHub
+# release, and publish that release to Zapstore.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # SHA-256 of the certificate that signed every earlier release (CN=pyu).
+  # Signing with any other key would stop installed copies from updating.
+  EXPECTED_CERT_SHA256: 3f303c4acec74ca823cbe6e0ce5d7c4cb700a8b6ce3898cbe94920bd3dbb41b0
+  BUILD_TOOLS_VERSION: 35.0.0
+
+jobs:
+  release:
+    name: Build and release APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v4
+
+      - name: Check that the tag matches the app version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg=$(node -p "require('./package.json').version")
+          lock=$(node -p "require('./package-lock.json').version")
+          gradle=$(sed -nE 's/^[[:space:]]*versionName "([^"]+)".*/\1/p' android/app/build.gradle)
+          code=$(sed -nE 's/^[[:space:]]*versionCode ([0-9]+).*/\1/p' android/app/build.gradle)
+          echo "tag=$tag package.json=$pkg package-lock.json=$lock versionName=$gradle versionCode=$code"
+          if [ "$tag" != "$pkg" ] || [ "$tag" != "$lock" ] || [ "$tag" != "$gradle" ]; then
+            echo "::error::Tag v$tag does not match package.json ($pkg), package-lock.json ($lock) or versionName ($gradle)."
+            exit 1
+          fi
+          grep -q "^## v$tag " CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## v$tag' section."; exit 1; }
+          for locale in ja-JP en-US; do
+            [ -f "fastlane/metadata/android/$locale/changelogs/$code.txt" ] || { echo "::error::Missing fastlane/metadata/android/$locale/changelogs/$code.txt"; exit 1; }
+          done
+          echo "VERSION=$tag" >> "$GITHUB_ENV"
+
+      - name: Check that the signing secrets are set
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          missing=""
+          [ -n "$KEYSTORE_BASE64" ] || missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || missing="$missing ANDROID_KEY_ALIAS"
+          if [ -n "$missing" ]; then
+            echo "::error::Add these repository secrets:$missing"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Build the web app
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: Build the release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Sign the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          if [ ! -x "$tools/apksigner" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$BUILD_TOOLS_VERSION" > /dev/null
+          fi
+          keystore="$RUNNER_TEMP/release.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unsigned=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          aligned="$RUNNER_TEMP/aligned.apk"
+          apk="koremd-v$VERSION.apk"
+          key_pass_var=KEYSTORE_PASSWORD
+          if [ -n "$KEY_PASSWORD" ]; then key_pass_var=KEY_PASSWORD; fi
+          "$tools/zipalign" -f -p 4 "$unsigned" "$aligned"
+          "$tools/apksigner" sign \
+            --ks "$keystore" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass "env:$key_pass_var" \
+            --v4-signing-enabled false \
+            --out "$apk" "$aligned"
+          rm -f "$keystore"
+          "$tools/apksigner" verify --print-certs "$apk" | grep '^Signer #1' | tee "$RUNNER_TEMP/certs.txt"
+          actual=$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+)$/\1/p' "$RUNNER_TEMP/certs.txt")
+          if [ "$actual" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::The APK was signed with $actual, not the release key $EXPECTED_CERT_SHA256."
+            exit 1
+          fi
+          echo "APK=$apk" >> "$GITHUB_ENV"
+
+      - name: Write the release notes
+        run: |
+          awk -v heading="## v$VERSION " '
+            index($0, heading) == 1 { found = 1; next }
+            found && /^## / { exit }
+            found && /^---$/ { next }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$APK" \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+
+  zapstore:
+    name: Publish to Zapstore
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v4
+
+      - name: Check that the Nostr signing secret is set
+        id: secret
+        env:
+          SIGN_WITH: ${{ secrets.ZAPSTORE_SIGN_WITH }}
+        run: |
+          if [ -z "$SIGN_WITH" ]; then
+            echo "::warning::ZAPSTORE_SIGN_WITH is not set, so this release was not published to Zapstore."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-go@v5
+        if: steps.secret.outputs.skip != 'true'
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Install zsp
+        if: steps.secret.outputs.skip != 'true'
+        run: go install github.com/zapstore/zsp/v2/cmd/zsp@v2.2.0
+
+      - name: Publish with zsp
+        if: steps.secret.outputs.skip != 'true'
+        env:
+          SIGN_WITH: ${{ secrets.ZAPSTORE_SIGN_WITH }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: zsp publish -q --json zapstore.yaml
