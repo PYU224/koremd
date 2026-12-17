@@ -89,6 +89,14 @@ export interface WifiDirectPlugin {
   ): Promise<PluginListenerHandle>;
 
   /**
+   * Listen for peer discovery starting or stopping
+   */
+  addListener(
+    eventName: 'discoveryStateChanged',
+    listenerFunc: (data: DiscoveryStateChangedEvent) => void
+  ): Promise<PluginListenerHandle>;
+
+  /**
    * Listen for peer list changes
    */
   addListener(
@@ -146,6 +154,10 @@ export interface WifiP2pDevice {
 
 export interface WifiP2pStateChangedEvent {
   enabled: boolean;
+}
+
+export interface DiscoveryStateChangedEvent {
+  discovering: boolean;
 }
 
 export interface PeersChangedEvent {

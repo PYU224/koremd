@@ -86,6 +86,7 @@ export default {
     deviceList: 'Device List',
     noDevices: 'No devices found',
     searching: 'Searching for devices...',
+    rescan: 'Search again',
     tapToSend: '📤 Tap to Send',
     connecting: '⏳ Connecting...',
     contentPreview: '{length} characters of Markdown will be sent',

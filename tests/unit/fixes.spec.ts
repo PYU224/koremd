@@ -14,6 +14,7 @@ const plugin = vi.hoisted(() => {
       for (const fn of [...(active.get(event) ?? [])]) await fn(data);
     },
     count: () => [...active.values()].reduce((sum, set) => sum + set.size, 0),
+    discoverPeers: vi.fn(async () => ({ success: true })),
   };
 });
 
@@ -30,7 +31,7 @@ vi.mock('@/plugins/wifi-direct', () => {
       initialize: ok,
       createGroup: ok,
       removeGroup: ok,
-      discoverPeers: ok,
+      discoverPeers: plugin.discoverPeers,
       stopPeerDiscovery: ok,
       stopFileServer: ok,
       disconnect: ok,
@@ -70,6 +71,7 @@ beforeEach(() => {
   setActivePinia(createPinia());
   localStorage.clear();
   plugin.active.clear();
+  plugin.discoverPeers.mockClear();
   vi.useRealTimers();
 });
 
@@ -118,6 +120,62 @@ describe('Wi-Fi Direct sharing', () => {
     expect(received.content).toBe('# hi');
     expect(received.name).toMatch(/\.md$/);
     expect(received.name).not.toContain('markdown_');
+  });
+});
+
+describe('peer discovery', () => {
+  it('keeps the receiver discoverable by running peer discovery as Group Owner', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('receive');
+    await vi.runAllTimersAsync();
+    await started;
+    expect(plugin.discoverPeers).toHaveBeenCalled();
+  });
+
+  it('restarts discovery when Android stops it, until sharing stops', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('send');
+    await vi.runAllTimersAsync();
+    await started;
+    plugin.discoverPeers.mockClear();
+
+    await plugin.emit('discoveryStateChanged', { discovering: false });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(plugin.discoverPeers).toHaveBeenCalledTimes(1);
+
+    // Connected senders do not need discovery any more.
+    await plugin.emit('connectionChanged', { groupFormed: true, isGroupOwner: false, groupOwnerAddress: '192.168.49.1' });
+    await plugin.emit('discoveryStateChanged', { discovering: false });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(plugin.discoverPeers).toHaveBeenCalledTimes(1);
+
+    // A dropped connection resumes the search.
+    await plugin.emit('connectionChanged', { groupFormed: false, isGroupOwner: false, groupOwnerAddress: null });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(plugin.discoverPeers).toHaveBeenCalledTimes(2);
+
+    await plugin.emit('discoveryStateChanged', { discovering: false });
+    const stop = share.stopSharing();
+    await vi.runAllTimersAsync();
+    await stop;
+    expect(plugin.discoverPeers).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears the stale peer list and searches again on rescan', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('send');
+    await vi.runAllTimersAsync();
+    await started;
+    await plugin.emit('peersChanged', { peers: [{ deviceName: 'old', deviceAddress: 'aa', primaryDeviceType: '', status: 'available' }] });
+    expect(share.peers.value).toHaveLength(1);
+    plugin.discoverPeers.mockClear();
+
+    await share.rescanPeers();
+    expect(share.peers.value).toHaveLength(0);
+    expect(plugin.discoverPeers).toHaveBeenCalledTimes(1);
   });
 });
 

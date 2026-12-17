@@ -189,6 +189,18 @@
             <p>{{ t('nearbyShare.searching') }}</p>
           </div>
 
+          <!-- 再検索（送信側・未接続時）: 相手が見つからない、または一覧が古いときに使う -->
+          <ion-button
+            v-if="!isConnected && !isGroupOwner"
+            expand="block"
+            fill="outline"
+            class="rescan-button"
+            @click="rescanPeers"
+          >
+            <ion-icon :icon="refresh" slot="start"></ion-icon>
+            {{ t('nearbyShare.rescan') }}
+          </ion-button>
+
           <!-- エラー表示 -->
           <ion-card v-if="error" color="danger" class="error-card">
             <ion-card-content>
@@ -256,6 +268,7 @@ import {
   checkmarkCircle,
   warningOutline,
   closeCircle,
+  refresh,
 } from 'ionicons/icons';
 import { useWifiDirectShare } from '@/composables/useWifiDirectShare';
 
@@ -282,6 +295,7 @@ const {
   currentMode,
   startSharing,
   connectToDevice,
+  rescanPeers,
   sendMarkdown,
   stopSharing,
   formatBytes,
@@ -627,6 +641,10 @@ ion-segment-button {
   font-size: 12px;
   color: var(--ion-color-medium);
   margin-top: 4px;
+}
+
+.rescan-button {
+  margin-top: 8px;
 }
 
 .no-devices {

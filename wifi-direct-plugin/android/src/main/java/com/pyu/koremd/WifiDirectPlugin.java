@@ -96,6 +96,7 @@ public class WifiDirectPlugin extends Plugin {
         intentFilter.addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION);
         intentFilter.addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION);
         intentFilter.addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION);
+        intentFilter.addAction(WifiP2pManager.WIFI_P2P_DISCOVERY_CHANGED_ACTION);
         
         Log.d(TAG, "WifiDirectPlugin loaded");
     }
@@ -190,6 +191,7 @@ public class WifiDirectPlugin extends Plugin {
         intentFilter.addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION);
         intentFilter.addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION);
         intentFilter.addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION);
+        intentFilter.addAction(WifiP2pManager.WIFI_P2P_DISCOVERY_CHANGED_ACTION);
         
         registerReceiver();
         
@@ -946,6 +948,9 @@ public class WifiDirectPlugin extends Plugin {
                 else if (WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION.equals(action)) {
                     handleThisDeviceChanged(intent);
                 }
+                else if (WifiP2pManager.WIFI_P2P_DISCOVERY_CHANGED_ACTION.equals(action)) {
+                    handleDiscoveryChanged(intent);
+                }
             }
         };
         
@@ -1062,6 +1067,18 @@ public class WifiDirectPlugin extends Plugin {
         Log.d(TAG, "=== End Connection Changed Event ===");
     }
     
+    // Android stops peer discovery on its own (about two minutes, or once a group forms);
+    // tell JS so it can start it again while the share screen is still open.
+    private void handleDiscoveryChanged(Intent intent) {
+        int state = intent.getIntExtra(WifiP2pManager.EXTRA_DISCOVERY_STATE, -1);
+        boolean discovering = state == WifiP2pManager.WIFI_P2P_DISCOVERY_STARTED;
+        Log.d(TAG, "Peer discovery " + (discovering ? "started" : "stopped"));
+
+        JSObject data = new JSObject();
+        data.put("discovering", discovering);
+        notifyListeners("discoveryStateChanged", data);
+    }
+
     private void handleThisDeviceChanged(Intent intent) {
         WifiP2pDevice device = intent.getParcelableExtra(
             WifiP2pManager.EXTRA_WIFI_P2P_DEVICE
