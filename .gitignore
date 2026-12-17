@@ -47,3 +47,6 @@ ios
 /wifi-direct-plugin/android/build/
 /wifi-direct-plugin/android/local.properties
 /wifi-direct-plugin/android/.idea/
+# Local secrets (e.g. SIGN_WITH for zsp)
+.env
+.env.*
