@@ -89,13 +89,17 @@
                 @touchstart="handleSendTouchStart"
                 @touchend="handleSendTouchEnd"
                 @pointerdown="handleSendPointerDown"
-                :disabled="!markdownContent || progress.status === 'transferring'"
+                :disabled="!markdownContent || isSending || hasSent"
                 :class="['primary-send-button', isConnected ? 'button-ready' : 'button-preparing']"
                 style="pointer-events: auto !important; touch-action: manipulation !important; z-index: 9999 !important; position: relative !important;"
               >
                 <ion-icon :icon="send" slot="start"></ion-icon>
-                <strong>{{ isConnected ? t('nearbyShare.tapToSend') : t('nearbyShare.connecting') }}</strong>
+                <strong>{{ hasSent ? t('nearbyShare.alreadySent') : isConnected ? t('nearbyShare.tapToSend') : t('nearbyShare.connecting') }}</strong>
               </ion-button>
+
+              <ion-text v-if="hasSent" color="medium">
+                <p class="content-preview"><small>{{ t('nearbyShare.sentHint') }}</small></p>
+              </ion-text>
 
               <ion-text v-if="markdownContent" color="medium">
                 <p class="content-preview">
@@ -305,6 +309,8 @@ const {
   startSharing,
   connectToDevice,
   rescanPeers,
+  isSending,
+  hasSent,
   sendMarkdown,
   stopSharing,
   formatBytes,

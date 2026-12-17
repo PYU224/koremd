@@ -90,6 +90,8 @@ export default {
     exportLogs: 'デバッグログを書き出す',
     exportLogsFailed: 'ログの書き出しに失敗しました: {error}',
     tapToSend: '📤 タップして送信',
+    alreadySent: '✅ 送信済み',
+    sentHint: '同じ内容をもう一度送るには、共有を停止してから接続し直してください',
     connecting: '⏳ 接続中...',
     contentPreview: '{length} 文字のMarkdownを送信します',
     waitingForConnection: '送信側からの接続を待っています...',

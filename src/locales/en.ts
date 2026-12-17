@@ -90,6 +90,8 @@ export default {
     exportLogs: 'Export debug log',
     exportLogsFailed: 'Failed to export the log: {error}',
     tapToSend: '📤 Tap to Send',
+    alreadySent: '✅ Sent',
+    sentHint: 'To send again, stop sharing and connect again.',
     connecting: '⏳ Connecting...',
     contentPreview: '{length} characters of Markdown will be sent',
     waitingForConnection: 'Waiting for connection from sender...',

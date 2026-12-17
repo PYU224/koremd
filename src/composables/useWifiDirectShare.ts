@@ -48,6 +48,9 @@ export function useWifiDirectShare() {
   const eventLog = ref<EventLog[]>([]);
   const currentMode = ref<'send' | 'receive' | null>(null); // ✅ 修正: デフォルトをnullに
   const isServerStarting = ref(false); // ✅ 追加: サーバー起動中フラグ
+  // 送信中/送信済み: 二重送信を防ぐ。新しい接続・切断・共有停止でリセットする
+  const isSending = ref(false);
+  const hasSent = ref(false);
 
   // Android ends peer discovery by itself (about 2 minutes, or when a group forms).
   // While the share screen is open we start it again so the peers keep finding each other.
@@ -228,6 +231,10 @@ export function useWifiDirectShare() {
         isProcessingConnection = true; // ✅ 処理開始
       }
 
+      // 接続が切れた、または新たに接続したら、もう一度送信できるようにする
+      if (!data.groupFormed || !isConnected.value) {
+        hasSent.value = false;
+      }
       isConnected.value = data.groupFormed;
       isGroupOwner.value = data.isGroupOwner;
       groupOwnerAddress.value = data.groupOwnerAddress;
@@ -613,6 +620,7 @@ export function useWifiDirectShare() {
       currentMode.value = null; // ✅ 追加: currentModeをnullにリセット
       progress.value = { status: 'idle', message: '' };
       isServerStarting.value = false;  // ✅ サーバー起動フラグをリセット
+      hasSent.value = false;
 
       // 少し待機してから完了通知
       await new Promise(resolve => setTimeout(resolve, 500));
@@ -724,6 +732,15 @@ export function useWifiDirectShare() {
       groupOwnerAddress: groupOwnerAddress.value
     });
 
+    if (isSending.value || hasSent.value) {
+      // ボタンの連打や、touchend と click の両方からの呼び出しを無視する
+      debugLogger.addLog('info', 'WiFiDirect', 'Send ignored: already sending or sent', {
+        isSending: isSending.value,
+        hasSent: hasSent.value
+      });
+      return;
+    }
+
     if (!content) {
       error.value = t('nearbyShare.errors.noContent');
       debugLogger.addLog('error', 'WiFiDirect', 'No content to send');
@@ -747,6 +764,7 @@ export function useWifiDirectShare() {
       return;
     }
 
+    isSending.value = true;
     try {
       addLog('info', t('nearbyShare.systemMessages.sendingFile'), { 
         contentLength: content.length,
@@ -795,6 +813,7 @@ export function useWifiDirectShare() {
         port: 8988
       });
 
+      hasSent.value = true;
       addLog('success', t('nearbyShare.systemMessages.sendSuccess'), { fileName });
       debugLogger.addLog('info', 'WiFiDirect', 'File sent successfully', { fileName });
       progress.value = { 
@@ -834,6 +853,8 @@ export function useWifiDirectShare() {
         buttons: ['OK']
       });
       await alert.present();
+    } finally {
+      isSending.value = false;
     }
   }
 
@@ -869,6 +890,8 @@ export function useWifiDirectShare() {
     stopSharing,
     connectToDevice,
     rescanPeers,
+    isSending,
+    hasSent,
     sendMarkdown,
     formatBytes,
     debugLogger, // ✅ 追加: デバッグロガーをエクスポート

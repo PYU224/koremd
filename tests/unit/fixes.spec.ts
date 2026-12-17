@@ -15,6 +15,7 @@ const plugin = vi.hoisted(() => {
     },
     count: () => [...active.values()].reduce((sum, set) => sum + set.size, 0),
     discoverPeers: vi.fn(async () => ({ success: true })),
+    sendFile: vi.fn(async () => ({ success: true, bytesTransferred: 1, fileName: 'x.md' })),
   };
 });
 
@@ -32,6 +33,7 @@ vi.mock('@/plugins/wifi-direct', () => {
       createGroup: ok,
       removeGroup: ok,
       discoverPeers: plugin.discoverPeers,
+      sendFile: plugin.sendFile,
       stopPeerDiscovery: ok,
       stopFileServer: ok,
       disconnect: ok,
@@ -44,6 +46,17 @@ vi.mock('@/plugins/wifi-direct', () => {
     },
   };
 });
+
+vi.mock('@capacitor/filesystem', () => ({
+  Directory: { Data: 'DATA', Cache: 'CACHE' },
+  Encoding: { UTF8: 'utf8' },
+  Filesystem: {
+    writeFile: vi.fn(async () => ({ uri: 'file:///cache/x.md' })),
+    getUri: vi.fn(async () => ({ uri: 'file:///cache/x.md' })),
+    deleteFile: vi.fn(async () => undefined),
+    rmdir: vi.fn(async () => undefined),
+  },
+}));
 
 vi.mock('@ionic/vue', () => {
   const overlay = { create: vi.fn(async () => ({ present: vi.fn() })) };
@@ -73,6 +86,7 @@ beforeEach(() => {
   localStorage.clear();
   plugin.active.clear();
   plugin.discoverPeers.mockClear();
+  plugin.sendFile.mockClear();
   vi.useRealTimers();
 });
 
@@ -121,6 +135,48 @@ describe('Wi-Fi Direct sharing', () => {
     expect(received.content).toBe('# hi');
     expect(received.name).toMatch(/\.md$/);
     expect(received.name).not.toContain('markdown_');
+  });
+});
+
+describe('sending', () => {
+  it('sends once per connection and allows sending again after reconnecting', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('send');
+    await vi.runAllTimersAsync();
+    await started;
+    await plugin.emit('connectionChanged', { groupFormed: true, isGroupOwner: false, groupOwnerAddress: '192.168.49.1' });
+
+    // A tap can arrive as both touchend and click; only one transfer must start.
+    await Promise.all([share.sendMarkdown('# hi'), share.sendMarkdown('# hi')]);
+    expect(plugin.sendFile).toHaveBeenCalledTimes(1);
+    expect(share.hasSent.value).toBe(true);
+
+    await share.sendMarkdown('# hi');
+    expect(plugin.sendFile).toHaveBeenCalledTimes(1);
+
+    await plugin.emit('connectionChanged', { groupFormed: false, isGroupOwner: false, groupOwnerAddress: null });
+    await plugin.emit('connectionChanged', { groupFormed: true, isGroupOwner: false, groupOwnerAddress: '192.168.49.1' });
+    expect(share.hasSent.value).toBe(false);
+    await share.sendMarkdown('# hi');
+    expect(plugin.sendFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows retrying after a failed send', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('send');
+    await vi.runAllTimersAsync();
+    await started;
+    await plugin.emit('connectionChanged', { groupFormed: true, isGroupOwner: false, groupOwnerAddress: '192.168.49.1' });
+
+    plugin.sendFile.mockRejectedValueOnce(new Error('reset'));
+    await share.sendMarkdown('# hi');
+    expect(share.hasSent.value).toBe(false);
+    expect(share.isSending.value).toBe(false);
+    await share.sendMarkdown('# hi');
+    expect(plugin.sendFile).toHaveBeenCalledTimes(2);
+    expect(share.hasSent.value).toBe(true);
   });
 });
 
