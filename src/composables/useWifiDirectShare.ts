@@ -3,11 +3,18 @@ import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { toastController, alertController } from '@ionic/vue';
 import { WifiDirect } from '@/plugins/wifi-direct';
-import type { 
-  WifiP2pDevice, 
+import type { PluginListenerHandle } from '@capacitor/core';
+import type {
+  WifiP2pDevice,
+  WifiDirectPermissionAlias,
 } from '@/plugins/wifi-direct/definitions';
 import { useDebugLogger } from '@/composables/useDebugLogger'; // ✅ 追加
-import { requestWifiDirectPermissions, getPermissionDeniedMessage } from '@/utils/permissions';
+import {
+  requestWifiDirectPermissions,
+  getPermissionDeniedMessageKey,
+  type WifiDirectPermissionResult,
+} from '@/utils/permissions';
+import { ensureMarkdownExtension, sanitizeFileName } from '@/utils/markdown';
 import { useI18n } from 'vue-i18n';
 
 interface ShareProgress {
@@ -42,7 +49,8 @@ export function useWifiDirectShare() {
   const currentMode = ref<'send' | 'receive' | null>(null); // ✅ 修正: デフォルトをnullに
   const isServerStarting = ref(false); // ✅ 追加: サーバー起動中フラグ
 
-  const listeners: any[] = [];
+  // addListener() returns a Promise, so keep the promises and await them on removal.
+  const listeners: Promise<PluginListenerHandle>[] = [];
 
   // ✅ 既存のaddLogを残しつつ、詳細ログも記録
   function addLog(type: EventLog['type'], message: string, data?: any) {
@@ -79,17 +87,20 @@ export function useWifiDirectShare() {
   }
 
   // 権限不足アラートを表示（設定画面への誘導）
-  async function showPermissionAlert() {
+  async function showPermissionAlert(permission: WifiDirectPermissionAlias) {
     const alert = await alertController.create({
-      header: '権限が必要です',
-      message: getPermissionDeniedMessage(),
+      header: t('nearbyShare.systemMessages.permissionRequired'),
+      message: t(getPermissionDeniedMessageKey(permission)),
       buttons: ['OK']
     });
     await alert.present();
   }
 
   // イベントリスナーをセットアップ
-  function setupListeners() {
+  async function setupListeners() {
+    // Never stack a second set of listeners on top of a previous session's.
+    await removeListeners();
+
     // ピア変更イベント
     const peersListener = WifiDirect.addListener('peersChanged', (data) => {
       console.log('🔍 peersChanged event received:', data);
@@ -198,9 +209,9 @@ export function useWifiDirectShare() {
         }
 
         const toast = await toastController.create({
-          message: data.isGroupOwner ? 
-            'ファイルを受信できる状態です' : 
-            'ファイルを送信できる状態です',
+          message: data.isGroupOwner
+            ? t('nearbyShare.systemMessages.readyToReceive')
+            : t('nearbyShare.systemMessages.readyToSend'),
           duration: 2000,
           position: 'bottom'
         });
@@ -245,29 +256,18 @@ export function useWifiDirectShare() {
       try {
         // イベントから直接ファイル内容を取得
         if (!data.fileContent) {
-          throw new Error('ファイル内容が空です');
+          throw new Error(t('nearbyShare.systemMessages.emptyReceivedFile'));
         }
 
         // fileStoreに追加
         const { useFileStore } = await import('@/stores/fileStore');
         const fileStore = useFileStore();
-        
-        // ファイル名から拡張子とタイムスタンプを除去
-        let displayName = data.fileName
-          .replace(/\.md$/, '')
-          .replace(/^markdown_\d+_\d+/, 'received_file');
-        
-        // タイムスタンプがあれば整形
-        const timestampMatch = data.fileName.match(/(\d{8})_(\d{4})/);
-        if (timestampMatch) {
-          const date = timestampMatch[1]; // YYYYMMDD
-          const time = timestampMatch[2]; // HHMM
-          displayName = `受信_${date.slice(0,4)}-${date.slice(4,6)}-${date.slice(6,8)}_${time.slice(0,2)}:${time.slice(2,4)}`;
-        }
-        
-        // ファイルを作成して内容を設定
-        const newFile = fileStore.createFile(displayName);
-        fileStore.updateFile(newFile.id, data.fileContent);
+
+        const displayName = buildReceivedFileName(data.fileName);
+
+        // importFile() does not change currentFile, so an open editor keeps saving
+        // to its own document while a file arrives.
+        fileStore.importFile(displayName, data.fileContent);
 
         console.log('File added to store:', displayName);
 
@@ -297,20 +297,35 @@ export function useWifiDirectShare() {
     const errorListener = WifiDirect.addListener('fileReceiveError', (data) => {
       console.error('File receive error:', data.error);
       addLog('error', t('nearbyShare.systemMessages.receiveError', { error: data.error }));
-      error.value = `ファイルの受信に失敗: ${data.error}`;
+      error.value = t('nearbyShare.systemMessages.receiveFailed', { error: data.error });
       progress.value = { status: 'error', message: error.value };
     });
     listeners.push(errorListener);
   }
 
   // リスナーを削除
-  function removeListeners() {
-    listeners.forEach(listener => {
-      if (listener && typeof listener.remove === 'function') {
-        listener.remove();
+  async function removeListeners() {
+    const pending = listeners.splice(0, listeners.length);
+    await Promise.all(pending.map(async (listener) => {
+      try {
+        const handle = await listener;
+        await handle.remove();
+      } catch (err) {
+        console.warn('Failed to remove listener:', err);
       }
-    });
-    listeners.length = 0;
+    }));
+  }
+
+  // 受信ファイルの表示名: 送信元の名前があれば使い、自動生成名なら受信日時にする
+  function buildReceivedFileName(rawName: string): string {
+    const baseName = sanitizeFileName((rawName || '').trim());
+    if (baseName && !/^(markdown_\d+|received_file_\d+)(\.md)?$/.test(baseName)) {
+      return ensureMarkdownExtension(baseName);
+    }
+    const now = new Date();
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    return ensureMarkdownExtension(t('nearbyShare.systemMessages.receivedFileName', { date }));
   }
 
   // 共有を開始
@@ -328,6 +343,11 @@ export function useWifiDirectShare() {
       timestamp
     });
     
+    if (!await checkAvailability()) {
+      error.value = t('nearbyShare.systemMessages.androidOnly');
+      return false;
+    }
+
     // ✅ 重複実行の防止
     if (isSharing.value) {
       console.warn(`⚠️ [${timestamp}] Already sharing, ignoring duplicate start request (ID: ${callId})`);
@@ -361,16 +381,19 @@ export function useWifiDirectShare() {
     });
 
     // ✅ ランタイム権限をリクエスト（ダイアログ表示）
-    const hasPermission = await requestWifiDirectPermissions();
-    if (!hasPermission) {
-      await showPermissionAlert();
+    let permissionResult: WifiDirectPermissionResult;
+    try {
+      permissionResult = await requestWifiDirectPermissions();
+    } catch (err: any) {
       isSharing.value = false;
-      debugLogger.addLog('warning', 'WiFiDirect', 'Permission denied by user');
+      error.value = err?.message || t('nearbyShare.systemMessages.startFailedGeneric');
+      debugLogger.addLog('error', 'WiFiDirect', 'Permission request failed', { error: err?.message });
       return false;
     }
-
-    if (!await checkAvailability()) {
-      error.value = 'Wi-Fi Directは Android でのみ利用可能です';
+    if (!permissionResult.granted) {
+      await showPermissionAlert(permissionResult.permission);
+      isSharing.value = false;
+      debugLogger.addLog('warning', 'WiFiDirect', 'Permission denied by user', permissionResult);
       return false;
     }
 
@@ -382,14 +405,13 @@ export function useWifiDirectShare() {
       await WifiDirect.initialize();
       
       // イベントリスナーをセットアップ
-      setupListeners();
+      await setupListeners();
 
       // ✅ 受信モード: Autonomous Group Owner として起動し、接続を待つ
       if (mode === 'receive') {
         debugLogger.addLog('info', 'WiFiDirect', 'Creating Autonomous Group Owner for receive mode');
         
         try {
-          // @ts-ignore - createGroup is added in updated plugin
           await WifiDirect.createGroup();
           addLog('success', t('nearbyShare.systemMessages.groupOwnerStarted'));
           debugLogger.addLog('info', 'WiFiDirect', 'Autonomous GO created successfully');
@@ -442,7 +464,7 @@ export function useWifiDirectShare() {
     } catch (err: any) {
       console.error('Failed to start sharing:', err);
       addLog('error', t('nearbyShare.systemMessages.startFailed', { error: err.message }));
-      const startErrorMessage = err?.message || '共有の開始に失敗しました';
+      const startErrorMessage = err?.message || t('nearbyShare.systemMessages.startFailedGeneric');
       error.value = startErrorMessage;
       progress.value = { status: 'error', message: startErrorMessage };
       
@@ -452,7 +474,7 @@ export function useWifiDirectShare() {
       debugLogger.addLog('warning', 'WiFiDirect', 'isSharing reset to FALSE due to error');
 
       if (err?.message?.includes('permission') || err?.message?.includes('位置情報')) {
-        await showPermissionAlert();
+        await showPermissionAlert(permissionResult.permission);
       }
 
       return false;
@@ -465,7 +487,7 @@ export function useWifiDirectShare() {
       addLog('info', t('nearbyShare.systemMessages.stopping'));
       
       // リスナーを先に削除
-      removeListeners();
+      await removeListeners();
       
       // サーバーを停止
       try {
@@ -483,7 +505,6 @@ export function useWifiDirectShare() {
       
       // ✅ NEW: グループを削除（Autonomous GO対応）
       try {
-        // @ts-ignore - removeGroup is added in updated plugin
         await WifiDirect.removeGroup();
         debugLogger.addLog('info', 'WiFiDirect', 'Group removed successfully');
       } catch (err) {
@@ -518,7 +539,7 @@ export function useWifiDirectShare() {
     } catch (err: any) {
       console.error('Failed to stop sharing:', err);
       addLog('error', t('nearbyShare.systemMessages.stopFailed', { error: err.message }));
-      error.value = err?.message || '共有の停止に失敗しました';
+      error.value = err?.message || t('nearbyShare.systemMessages.stopFailedGeneric');
     }
   }
 
@@ -568,7 +589,7 @@ export function useWifiDirectShare() {
       console.error('Failed to connect to device:', err);
       addLog('error', t('nearbyShare.systemMessages.connectionFailed', { error: err.message }), { error: err });
       debugLogger.addLog('error', 'WiFiDirect', `Connection failed: ${err.message}`, { error: err });
-      error.value = err?.message || 'デバイスへの接続に失敗しました';
+      error.value = err?.message || t('nearbyShare.systemMessages.connectFailedGeneric');
     }
   }
 
@@ -583,37 +604,15 @@ export function useWifiDirectShare() {
     try {
       isServerStarting.value = true;
 
-      const timestamp = Date.now();
-      const fileName = `markdown_${timestamp}.md`;
-      const relativePath = `received/${fileName}`;
-
-      // receivedディレクトリを作成
+      // Older versions kept every received file under Data/received; content is now
+      // delivered in memory, so remove that leftover directory.
       try {
-        await Filesystem.mkdir({
-          directory: Directory.Data,
-          path: 'received',
-          recursive: true
-        });
-      } catch (mkdirError) {
-        // ディレクトリが既に存在する場合は無視
+        await Filesystem.rmdir({ directory: Directory.Data, path: 'received', recursive: true });
+      } catch {
+        // Nothing to clean up
       }
 
-      // Directory.Data の絶対パスを取得
-      const dataDir = await Filesystem.getUri({
-        directory: Directory.Data,
-        path: ''
-      });
-      
-      // 完全な保存パスを構築
-      const saveFilePath = `${dataDir.uri.replace('file://', '')}/${relativePath}`;
-      
-      console.log('DEBUG: Save path:', saveFilePath);
-      console.log('DEBUG: Relative path:', relativePath);
-
-      await WifiDirect.startFileServer({
-        savePath: saveFilePath,
-        port: 8988
-      });
+      await WifiDirect.startFileServer({ port: 8988 });
 
       console.log('File server started, waiting for file...');
       isServerStarting.value = false; // ✅ 起動完了
@@ -621,7 +620,7 @@ export function useWifiDirectShare() {
     } catch (err: any) {
       console.error('Failed to start receiving:', err);
       addLog('error', t('nearbyShare.systemMessages.receiveStartFailed', { error: err.message }));
-      error.value = err?.message || 'ファイル受信の開始に失敗しました';
+      error.value = err?.message || t('nearbyShare.systemMessages.receiveStartFailedGeneric');
       isServerStarting.value = false; // ✅ エラー時もフラグをリセット
     }
   }
@@ -636,20 +635,20 @@ export function useWifiDirectShare() {
     });
 
     if (!content) {
-      error.value = '送信するコンテンツがありません';
+      error.value = t('nearbyShare.errors.noContent');
       debugLogger.addLog('error', 'WiFiDirect', 'No content to send');
       return;
     }
 
     if (!isConnected.value) {
-      error.value = '接続が確立されていません';
+      error.value = t('nearbyShare.systemMessages.notConnected');
       debugLogger.addLog('error', 'WiFiDirect', 'Not connected');
       return;
     }
 
     // ✅ 修正: nullチェックを追加
     if (!groupOwnerAddress.value) {
-      error.value = 'Group Ownerのアドレスが取得できていません';
+      error.value = t('nearbyShare.systemMessages.noGroupOwnerAddress');
       addLog('error', 'Group Owner address is null');
       debugLogger.addLog('error', 'WiFiDirect', 'Group Owner address is null', {
         isConnected: isConnected.value,
@@ -735,13 +734,13 @@ export function useWifiDirectShare() {
     } catch (err: any) {
       console.error('Failed to send markdown:', err);
       addLog('error', t('nearbyShare.systemMessages.sendFailed', { error: err.message }));
-      const sendErrorMessage = err?.message || 'Markdownの送信に失敗しました';
+      const sendErrorMessage = err?.message || t('nearbyShare.systemMessages.sendFailedGeneric');
       error.value = sendErrorMessage;
       progress.value = { status: 'error', message: sendErrorMessage };
 
       const alert = await alertController.create({
         header: t('nearbyShare.error'),
-        message: `File transfer failed: ${err.message}`,
+        message: t('nearbyShare.systemMessages.sendFailed', { error: err.message }),
         buttons: ['OK']
       });
       await alert.present();
@@ -759,7 +758,7 @@ export function useWifiDirectShare() {
 
   // クリーンアップ
   onUnmounted(() => {
-    removeListeners();
+    void removeListeners();
     if (isSharing.value) {
       stopSharing();
     }

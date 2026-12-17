@@ -3,6 +3,7 @@ import { ref, computed } from 'vue';
 import type { MarkdownFile, ViewMode } from '@/types';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Capacitor } from '@capacitor/core';
+import { ensureMarkdownExtension, sanitizeFileName } from '@/utils/markdown';
 
 export const useFileStore = defineStore('files', () => {
   const files = ref<MarkdownFile[]>([]);
@@ -25,52 +26,95 @@ export const useFileStore = defineStore('files', () => {
   const FILES_TMP_PATH = 'files.json.tmp';
   const isNativePlatform = Capacitor.isNativePlatform();
 
+  function parseFiles(raw: string): MarkdownFile[] {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      throw new Error('Stored files data is not an array');
+    }
+    return parsed;
+  }
+
+  // ✅ 壊れたデータは上書きされる前に別名で退避する。
+  // (退避しないと、空の一覧で起動した直後の保存で元データが完全に失われる)
+  async function backupCorruptData(raw: string) {
+    const suffix = `corrupt-${Date.now()}`;
+    try {
+      if (isNativePlatform) {
+        await Filesystem.writeFile({
+          path: `files.${suffix}.json`,
+          data: raw,
+          directory: Directory.Data,
+          encoding: Encoding.UTF8,
+        });
+      } else {
+        localStorage.setItem(`${STORAGE_KEY}.${suffix}`, raw);
+      }
+      console.warn(`Stored files data was unreadable; a copy was kept as ${suffix}`);
+    } catch (error) {
+      console.error('Failed to back up unreadable files data:', error);
+    }
+  }
+
+  async function readNativeFile(path: string): Promise<string | null> {
+    try {
+      const result = await Filesystem.readFile({
+        path,
+        directory: Directory.Data,
+        encoding: Encoding.UTF8,
+      });
+      return result.data as string;
+    } catch {
+      return null; // 存在しない
+    }
+  }
+
   // ファイル一覧の読み込み
   async function loadFiles() {
     if (!isNativePlatform) {
+      const data = localStorage.getItem(STORAGE_KEY);
+      if (data === null) {
+        files.value = [];
+        return;
+      }
       try {
-        const data = localStorage.getItem(STORAGE_KEY);
-        if (data) {
-          files.value = JSON.parse(data);
-        }
+        files.value = parseFiles(data);
       } catch (error) {
-        console.log('No existing files found, starting fresh');
+        await backupCorruptData(data);
         files.value = [];
       }
       return;
     }
 
     // ネイティブ環境: まずは正規のファイルを読み込む
-    try {
-      const result = await Filesystem.readFile({
-        path: FILES_PATH,
-        directory: Directory.Data,
-        encoding: Encoding.UTF8,
-      });
-      files.value = JSON.parse(result.data as string);
-      return;
-    } catch (error) {
-      console.log('files.json not found or unreadable, checking recovery file...');
+    const mainData = await readNativeFile(FILES_PATH);
+    if (mainData !== null) {
+      try {
+        files.value = parseFiles(mainData);
+        return;
+      } catch (error) {
+        await backupCorruptData(mainData);
+      }
     }
 
     // ✅ クラッシュ復旧: 「一時ファイルへの書き込みは成功したが rename する前に
     // アプリが強制終了した」場合に備え、一時ファイルからの復元を試みる。
     // (通常のrename成功時は一時ファイルは消費されて存在しないため、
     //  ここに到達するのは異常終了があった場合のみ)
-    try {
-      const tmpResult = await Filesystem.readFile({
-        path: FILES_TMP_PATH,
-        directory: Directory.Data,
-        encoding: Encoding.UTF8,
-      });
-      files.value = JSON.parse(tmpResult.data as string);
-      console.warn('Recovered files from files.json.tmp (previous save may have been interrupted)');
-      // 復旧できたデータを正規のファイルとして保存し直しておく
-      await saveFiles();
-    } catch (recoveryError) {
-      console.log('No existing files found (including recovery file), starting fresh');
-      files.value = [];
+    const tmpData = await readNativeFile(FILES_TMP_PATH);
+    if (tmpData !== null) {
+      try {
+        files.value = parseFiles(tmpData);
+        console.warn('Recovered files from files.json.tmp (previous save may have been interrupted)');
+        // 復旧できたデータを正規のファイルとして保存し直しておく
+        await saveFiles();
+        return;
+      } catch (error) {
+        await backupCorruptData(tmpData);
+      }
     }
+
+    console.log('No existing files found, starting fresh');
+    files.value = [];
   }
 
   // ✅ 保存処理を直列化するためのキュー。
@@ -182,17 +226,19 @@ export const useFileStore = defineStore('files', () => {
   // ファイルのエクスポート
   async function exportFile(file: MarkdownFile) {
     try {
+      // Names containing "/" or other reserved characters would fail to write.
+      const exportName = ensureMarkdownExtension(sanitizeFileName(file.name) || 'Untitled');
       if (isNativePlatform) {
         const { Share } = await import('@capacitor/share');
         await Filesystem.writeFile({
-          path: file.name,
+          path: exportName,
           data: file.content,
           directory: Directory.Cache,
           encoding: Encoding.UTF8,
         });
         
         const fileUri = await Filesystem.getUri({
-          path: file.name,
+          path: exportName,
           directory: Directory.Cache,
         });
 
@@ -207,7 +253,7 @@ export const useFileStore = defineStore('files', () => {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = file.name;
+        a.download = exportName;
         a.click();
         URL.revokeObjectURL(url);
       }

@@ -6,6 +6,23 @@ All notable changes to KoreMD (これＭＤ（マジ）？) will be documented i
 
 ---
 
+## v1.1.12 (2026-12-17)
+
+Android versionCode: **21**
+
+### Fixed / 修正・改善
+
+- Keep saving the open document when a file is received over Wi-Fi Direct. / Wi-Fi Directでファイルを受信しても、編集中のファイルの自動保存が止まらないよう修正しました。
+- Remove Wi-Fi Direct listeners when sharing stops, so received files are no longer imported twice. / 共有停止時にイベントリスナーが解除されず、受信ファイルが重複して取り込まれる問題を修正しました。
+- Accept transfers only from the Wi-Fi Direct group, limit files to 10 MB, and read the transfer header reliably. / 受信をWi-Fi Directのグループ内からに限定し、10MBの上限と確実なヘッダー読み取りを追加しました。
+- Request the Nearby devices permission on Android 13 and later. / Android 13以降で「付近のデバイス」権限を正しく要求するようにしました。
+- Keep a copy of unreadable saved data instead of overwriting it, and start with default settings if settings are corrupted. / 保存データが読めない場合は上書きせず退避し、設定が壊れていても起動できるようにしました。
+- Export files with safe names, name received files by date, and translate sharing messages. / エクスポート時のファイル名を安全化し、受信ファイル名を日時にして、共有関連のメッセージを翻訳しました。
+- Remove unused storage and media permissions, and stop keeping received files on disk. / 不要なストレージ・画像の権限を削除し、受信ファイルを端末に残さないようにしました。
+- Fix `npm ci` and `npm run lint`, and remove unused build dependencies. / `npm ci` と `npm run lint` が失敗する問題を修正し、不要な依存を削除しました。
+
+---
+
 ## v1.1.10 (2026-10-01)
 
 Android versionCode: **19**

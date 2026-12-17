@@ -265,7 +265,7 @@ interface Props {
 
 const props = defineProps<Props>();
 const { t } = useI18n();
-const emit = defineEmits<{
+defineEmits<{
   close: [];
 }>();
 
