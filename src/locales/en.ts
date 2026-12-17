@@ -87,6 +87,8 @@ export default {
     noDevices: 'No devices found',
     searching: 'Searching for devices...',
     rescan: 'Search again',
+    exportLogs: 'Export debug log',
+    exportLogsFailed: 'Failed to export the log: {error}',
     tapToSend: '📤 Tap to Send',
     connecting: '⏳ Connecting...',
     contentPreview: '{length} characters of Markdown will be sent',

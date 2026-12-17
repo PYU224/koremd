@@ -98,7 +98,7 @@ public class WifiDirectPlugin extends Plugin {
         intentFilter.addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION);
         intentFilter.addAction(WifiP2pManager.WIFI_P2P_DISCOVERY_CHANGED_ACTION);
         
-        Log.d(TAG, "WifiDirectPlugin loaded");
+        nativeLog("d", "WifiDirectPlugin loaded");
     }
     
     @PluginMethod
@@ -122,7 +122,7 @@ public class WifiDirectPlugin extends Plugin {
         
         // 既存の接続をクリーンアップ
         if (manager != null && channel != null) {
-            Log.d(TAG, "🧹 Cleaning up any existing Wi-Fi Direct connections...");
+            nativeLog("d", "🧹 Cleaning up any existing Wi-Fi Direct connections...");
             
             // サーバーを停止
             stopFileServerInternal();
@@ -131,12 +131,12 @@ public class WifiDirectPlugin extends Plugin {
             manager.cancelConnect(channel, new WifiP2pManager.ActionListener() {
                 @Override
                 public void onSuccess() {
-                    Log.d(TAG, "✅ Cancelled any pending connections");
+                    nativeLog("d", "✅ Cancelled any pending connections");
                 }
                 
                 @Override
                 public void onFailure(int reason) {
-                    Log.d(TAG, "ℹ️ No pending connection to cancel");
+                    nativeLog("d", "ℹ️ No pending connection to cancel");
                 }
             });
             
@@ -144,12 +144,12 @@ public class WifiDirectPlugin extends Plugin {
             manager.stopPeerDiscovery(channel, new WifiP2pManager.ActionListener() {
                 @Override
                 public void onSuccess() {
-                    Log.d(TAG, "✅ Peer discovery stopped");
+                    nativeLog("d", "✅ Peer discovery stopped");
                 }
                 
                 @Override
                 public void onFailure(int reason) {
-                    Log.d(TAG, "ℹ️ No peer discovery to stop: " + getErrorMessage(reason));
+                    nativeLog("d", "ℹ️ No peer discovery to stop: " + getErrorMessage(reason));
                 }
             });
             
@@ -157,12 +157,12 @@ public class WifiDirectPlugin extends Plugin {
             manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
                 @Override
                 public void onSuccess() {
-                    Log.d(TAG, "✅ Existing group removed");
+                    nativeLog("d", "✅ Existing group removed");
                 }
                 
                 @Override
                 public void onFailure(int reason) {
-                    Log.d(TAG, "ℹ️ No existing group to remove: " + getErrorMessage(reason));
+                    nativeLog("d", "ℹ️ No existing group to remove: " + getErrorMessage(reason));
                 }
             });
             
@@ -174,7 +174,7 @@ public class WifiDirectPlugin extends Plugin {
             isServerStarting.set(false);  // 🔧 起動中フラグもリセット
             
             // クリーンアップ完了後に少し待機してから初期化を完了
-            Log.d(TAG, "⏳ Waiting 2 seconds for cleanup to complete...");
+            nativeLog("d", "⏳ Waiting 2 seconds for cleanup to complete...");
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
                 completeInitialization(call);
             }, 2000); // 2秒待機
@@ -234,7 +234,7 @@ public class WifiDirectPlugin extends Plugin {
             // Android 13+
             if (getContext().checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                Log.w(TAG, "NEARBY_WIFI_DEVICES permission not granted");
+                nativeLog("w", "NEARBY_WIFI_DEVICES permission not granted");
                 call.reject("NEARBY_WIFI_DEVICES permission required");
                 return;
             }
@@ -242,14 +242,14 @@ public class WifiDirectPlugin extends Plugin {
             // Android 12以下
             if (getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                Log.w(TAG, "ACCESS_FINE_LOCATION permission not granted");
+                nativeLog("w", "ACCESS_FINE_LOCATION permission not granted");
                 call.reject("ACCESS_FINE_LOCATION permission required");
                 return;
             }
         }
         
         // 権限OK
-        Log.d(TAG, "All required permissions granted");
+        nativeLog("d", "All required permissions granted");
         JSObject result = new JSObject();
         result.put("success", true);
         result.put("permissionsGranted", true);
@@ -271,18 +271,18 @@ public class WifiDirectPlugin extends Plugin {
                  locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
             
             if (!isLocationEnabled) {
-                Log.e(TAG, "Location services are disabled");
+                nativeLog("e", "Location services are disabled");
                 call.reject("位置情報サービスを有効にしてください");
                 return;
             }
         }
         
-        Log.d(TAG, "Starting peer discovery...");
+        nativeLog("d", "Starting peer discovery...");
         
         manager.discoverPeers(channel, new WifiP2pManager.ActionListener() {
             @Override
             public void onSuccess() {
-                Log.d(TAG, "Peer discovery started successfully");
+                nativeLog("d", "Peer discovery started successfully");
                 JSObject result = new JSObject();
                 result.put("success", true);
                 call.resolve(result);
@@ -291,7 +291,7 @@ public class WifiDirectPlugin extends Plugin {
             @Override
             public void onFailure(int reason) {
                 String errorMsg = getErrorMessage(reason);
-                Log.e(TAG, "Peer discovery failed: " + errorMsg + " (reason code: " + reason + ")");
+                nativeLog("e", "Peer discovery failed: " + errorMsg + " (reason code: " + reason + ")");
                 call.reject("Peer discovery failed: " + errorMsg);
             }
         });
@@ -307,7 +307,7 @@ public class WifiDirectPlugin extends Plugin {
         manager.stopPeerDiscovery(channel, new WifiP2pManager.ActionListener() {
             @Override
             public void onSuccess() {
-                Log.d(TAG, "Peer discovery stopped");
+                nativeLog("d", "Peer discovery stopped");
                 JSObject result = new JSObject();
                 result.put("success", true);
                 call.resolve(result);
@@ -335,53 +335,53 @@ public class WifiDirectPlugin extends Plugin {
             return;
         }
         
-        Log.d(TAG, "🔄 Attempting to connect to " + deviceAddress + " with groupOwnerIntent=" + groupOwnerIntent);
+        nativeLog("d", "🔄 Attempting to connect to " + deviceAddress + " with groupOwnerIntent=" + groupOwnerIntent);
         
         // 既存の接続をキャンセル
         manager.cancelConnect(channel, new WifiP2pManager.ActionListener() {
             @Override
             public void onSuccess() {
-                Log.d(TAG, "✅ Previous connection cancelled successfully");
+                nativeLog("d", "✅ Previous connection cancelled successfully");
                 // ⚠️ ピア検索を停止しない！
                 // ピア検索を継続したまま接続する（接続確立後にシステムが自動停止）
-                Log.d(TAG, "⚠️ Skipping peer discovery stop - connecting directly");
+                nativeLog("d", "⚠️ Skipping peer discovery stop - connecting directly");
                 proceedWithConnection(call, deviceAddress, groupOwnerIntent);
             }
             
             @Override
             public void onFailure(int reason) {
-                Log.d(TAG, "ℹ️ No previous connection to cancel (this is normal)");
+                nativeLog("d", "ℹ️ No previous connection to cancel (this is normal)");
                 // ⚠️ ピア検索を停止しない！
-                Log.d(TAG, "⚠️ Skipping peer discovery stop - connecting directly");
+                nativeLog("d", "⚠️ Skipping peer discovery stop - connecting directly");
                 proceedWithConnection(call, deviceAddress, groupOwnerIntent);
             }
         });
     }
     
     private void proceedWithConnection(PluginCall call, String deviceAddress, int groupOwnerIntent) {
-        Log.d(TAG, "⏳ Waiting 200ms after cancelConnect...");
+        nativeLog("d", "⏳ Waiting 200ms after cancelConnect...");
         // ⏰ cancelConnect の後、短い遅延を追加
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            Log.d(TAG, "🔒 Checking permissions...");
+            nativeLog("d", "🔒 Checking permissions...");
             // 🔒 実行時権限チェック
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 // Android 13+
                 if (getContext().checkSelfPermission("android.permission.NEARBY_WIFI_DEVICES")
                         != PackageManager.PERMISSION_GRANTED) {
-                    Log.e(TAG, "❌ NEARBY_WIFI_DEVICES permission not granted");
+                    nativeLog("e", "❌ NEARBY_WIFI_DEVICES permission not granted");
                     call.reject("付近のデバイス権限が必要です。設定 → アプリ → KoreMD → 権限");
                     return;
                 }
-                Log.d(TAG, "✅ NEARBY_WIFI_DEVICES permission granted");
+                nativeLog("d", "✅ NEARBY_WIFI_DEVICES permission granted");
             } else {
                 // Android 12以下
                 if (getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                         != PackageManager.PERMISSION_GRANTED) {
-                    Log.e(TAG, "❌ ACCESS_FINE_LOCATION permission not granted");
+                    nativeLog("e", "❌ ACCESS_FINE_LOCATION permission not granted");
                     call.reject("位置情報権限が必要です。設定 → アプリ → KoreMD → 権限");
                     return;
                 }
-                Log.d(TAG, "✅ ACCESS_FINE_LOCATION permission granted");
+                nativeLog("d", "✅ ACCESS_FINE_LOCATION permission granted");
                 
                 // 位置情報サービスのチェック
                 LocationManager locationManager = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
@@ -389,14 +389,14 @@ public class WifiDirectPlugin extends Plugin {
                     boolean gpsEnabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
                     boolean networkEnabled = locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
                     
-                    Log.d(TAG, "Location services - GPS: " + gpsEnabled + ", Network: " + networkEnabled);
+                    nativeLog("d", "Location services - GPS: " + gpsEnabled + ", Network: " + networkEnabled);
                     
                     if (!gpsEnabled && !networkEnabled) {
-                        Log.e(TAG, "❌ Location services are disabled");
+                        nativeLog("e", "❌ Location services are disabled");
                         call.reject("位置情報サービスを有効にしてください。設定 → 位置情報 → ON");
                         return;
                     }
-                    Log.d(TAG, "✅ Location services enabled");
+                    nativeLog("d", "✅ Location services enabled");
                 }
             }
             
@@ -405,14 +405,14 @@ public class WifiDirectPlugin extends Plugin {
             config.wps.setup = WpsInfo.PBC;
             config.groupOwnerIntent = groupOwnerIntent;
             
-            Log.d(TAG, "📡 Sending connection request to " + deviceAddress);
-            Log.d(TAG, "   Config - groupOwnerIntent: " + groupOwnerIntent + ", wps: " + config.wps.setup);
+            nativeLog("d", "📡 Sending connection request to " + deviceAddress);
+            nativeLog("d", "   Config - groupOwnerIntent: " + groupOwnerIntent + ", wps: " + config.wps.setup);
             
             manager.connect(channel, config, new WifiP2pManager.ActionListener() {
                 @Override
                 public void onSuccess() {
-                    Log.d(TAG, "✅ Connection request sent successfully to: " + deviceAddress);
-                    Log.d(TAG, "⏳ Waiting for user acceptance on the other device...");
+                    nativeLog("d", "✅ Connection request sent successfully to: " + deviceAddress);
+                    nativeLog("d", "⏳ Waiting for user acceptance on the other device...");
                     JSObject result = new JSObject();
                     result.put("success", true);
                     result.put("deviceAddress", deviceAddress);
@@ -422,7 +422,7 @@ public class WifiDirectPlugin extends Plugin {
                 @Override
                 public void onFailure(int reason) {
                     String errorMsg = getDetailedErrorMessage(reason);
-                    Log.e(TAG, "❌ Connection request failed: " + errorMsg + " (code: " + reason + ")");
+                    nativeLog("e", "❌ Connection request failed: " + errorMsg + " (code: " + reason + ")");
                     call.reject("Connection failed: " + errorMsg);
                 }
             });
@@ -461,7 +461,7 @@ public class WifiDirectPlugin extends Plugin {
         manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
             @Override
             public void onSuccess() {
-                Log.d(TAG, "Disconnected successfully");
+                nativeLog("d", "Disconnected successfully");
                 connectionInfo = null;
                 isGroupOwner = false;
                 groupOwnerAddress = null;
@@ -492,14 +492,14 @@ public class WifiDirectPlugin extends Plugin {
             return;
         }
         
-        Log.d(TAG, "🏗️ Creating Autonomous Group Owner...");
+        nativeLog("d", "🏗️ Creating Autonomous Group Owner...");
         
         manager.createGroup(channel, new WifiP2pManager.ActionListener() {
             @Override
             public void onSuccess() {
-                Log.d(TAG, "✅ Autonomous Group Owner created successfully");
-                Log.d(TAG, "📡 This device is now a Group Owner (Server)");
-                Log.d(TAG, "⏳ Waiting for other devices to connect...");
+                nativeLog("d", "✅ Autonomous Group Owner created successfully");
+                nativeLog("d", "📡 This device is now a Group Owner (Server)");
+                nativeLog("d", "⏳ Waiting for other devices to connect...");
                 
                 JSObject result = new JSObject();
                 result.put("success", true);
@@ -509,7 +509,7 @@ public class WifiDirectPlugin extends Plugin {
             @Override
             public void onFailure(int reason) {
                 String errorMsg = getErrorMessage(reason);
-                Log.e(TAG, "❌ Failed to create Group Owner: " + errorMsg + " (reason code: " + reason + ")");
+                nativeLog("e", "❌ Failed to create Group Owner: " + errorMsg + " (reason code: " + reason + ")");
                 call.reject("Failed to create Group Owner: " + errorMsg);
             }
         });
@@ -523,12 +523,12 @@ public class WifiDirectPlugin extends Plugin {
             return;
         }
         
-        Log.d(TAG, "🗑️ Removing Wi-Fi Direct group...");
+        nativeLog("d", "🗑️ Removing Wi-Fi Direct group...");
         
         manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
             @Override
             public void onSuccess() {
-                Log.d(TAG, "✅ Group removed successfully");
+                nativeLog("d", "✅ Group removed successfully");
                 
                 // 状態をリセット
                 connectionInfo = null;
@@ -542,7 +542,7 @@ public class WifiDirectPlugin extends Plugin {
             
             @Override
             public void onFailure(int reason) {
-                Log.w(TAG, "⚠️ Failed to remove group (may not exist): " + getErrorMessage(reason));
+                nativeLog("w", "⚠️ Failed to remove group (may not exist): " + getErrorMessage(reason));
                 
                 // 失敗しても状態をリセット
                 connectionInfo = null;
@@ -593,7 +593,7 @@ public class WifiDirectPlugin extends Plugin {
                     return;
                 }
                 
-                Log.d(TAG, "Connecting to " + hostAddress + ":" + port);
+                nativeLog("d", "Connecting to " + hostAddress + ":" + port);
                 
                 socket = new Socket();
                 socket.bind(null);
@@ -639,7 +639,7 @@ public class WifiDirectPlugin extends Plugin {
                 // 最終進捗通知
                 notifyProgress(fileSize, fileSize);
                 
-                Log.d(TAG, "File sent successfully: " + totalBytes + " bytes");
+                nativeLog("d", "File sent successfully: " + totalBytes + " bytes");
                 
                 JSObject result = new JSObject();
                 result.put("success", true);
@@ -648,7 +648,7 @@ public class WifiDirectPlugin extends Plugin {
                 call.resolve(result);
                 
             } catch (IOException e) {
-                Log.e(TAG, "File transfer error", e);
+                nativeLog("e", "File transfer error", e);
                 call.reject("File transfer failed: " + e.getMessage());
             } finally {
                 closeQuietly(fileInputStream);
@@ -672,7 +672,7 @@ public class WifiDirectPlugin extends Plugin {
 
         // 🔧 修正: 既に起動中の場合は重複呼び出しを拒否
         if (!isServerStarting.compareAndSet(false, true)) {
-            Log.d(TAG, "⚠️ Server already starting, rejecting duplicate call");
+            nativeLog("d", "⚠️ Server already starting, rejecting duplicate call");
             JSObject result = new JSObject();
             result.put("success", true);
             result.put("alreadyStarting", true);
@@ -684,7 +684,7 @@ public class WifiDirectPlugin extends Plugin {
         synchronized (serverLock) {
             // 🔧 修正: 既にサーバーが動いている場合は再利用
             if (serverSocket != null && !serverSocket.isClosed() && isServerRunning.get()) {
-                Log.d(TAG, "♻️ File server already running on port " + port + ", reusing...");
+                nativeLog("d", "♻️ File server already running on port " + port + ", reusing...");
                 isServerStarting.set(false);  // 🔧 フラグを下げる
                 JSObject result = new JSObject();
                 result.put("success", true);
@@ -701,7 +701,7 @@ public class WifiDirectPlugin extends Plugin {
             try {
                 Thread.sleep(500);
             } catch (InterruptedException e) {
-                Log.e(TAG, "Sleep interrupted", e);
+                nativeLog("e", "Sleep interrupted", e);
             }
 
             serverThread = new Thread(() -> {
@@ -713,7 +713,7 @@ public class WifiDirectPlugin extends Plugin {
                 isServerRunning.set(true);
                 isServerStarting.set(false);  // 🔧 ServerSocket作成完了、フラグを下げる
                 
-                Log.d(TAG, "📡 File server started on " + bindAddress.getHostAddress() + ":" + port);
+                nativeLog("d", "📡 File server started on " + bindAddress.getHostAddress() + ":" + port);
                 
                 JSObject startResult = new JSObject();
                 startResult.put("success", true);
@@ -726,15 +726,15 @@ public class WifiDirectPlugin extends Plugin {
                     InputStream inputStream = null;
                     
                     try {
-                        Log.d(TAG, "⏳ Waiting for client connection...");
+                        nativeLog("d", "⏳ Waiting for client connection...");
                         
                         // クライアント接続を待機
                         client = serverSocket.accept();
                         InetAddress clientAddress = client.getInetAddress();
-                        Log.d(TAG, "✅ Client connected: " + clientAddress);
+                        nativeLog("d", "✅ Client connected: " + clientAddress);
 
                         if (!isSameSubnet24(bindAddress, clientAddress)) {
-                            Log.w(TAG, "Rejected connection from outside the Wi-Fi Direct group: " + clientAddress);
+                            nativeLog("w", "Rejected connection from outside the Wi-Fi Direct group: " + clientAddress);
                             continue;
                         }
 
@@ -763,7 +763,7 @@ public class WifiDirectPlugin extends Plugin {
                                 + (MAX_FILE_SIZE_BYTES / (1024 * 1024)) + " MB)");
                         }
                         
-                        Log.d(TAG, "📥 Receiving file: " + fileName + " (" + fileSize + " bytes)");
+                        nativeLog("d", "📥 Receiving file: " + fileName + " (" + fileSize + " bytes)");
                         
                         // 本文はメモリ上で受信する（上限付き）。ディスクに一時ファイルを残さない
                         ByteArrayOutputStream received = new ByteArrayOutputStream((int) fileSize);
@@ -791,7 +791,7 @@ public class WifiDirectPlugin extends Plugin {
                         // 最終進捗通知
                         notifyProgress(fileSize, fileSize);
                         
-                        Log.d(TAG, "✅ File received successfully: " + totalBytes + " bytes");
+                        nativeLog("d", "✅ File received successfully: " + totalBytes + " bytes");
                         
                         String fileContent = new String(received.toByteArray(), StandardCharsets.UTF_8);
                         
@@ -804,16 +804,16 @@ public class WifiDirectPlugin extends Plugin {
                         
                         notifyListeners("fileReceived", completeResult);
                         
-                        Log.d(TAG, "🔄 Ready to receive next file...");
+                        nativeLog("d", "🔄 Ready to receive next file...");
                         
                     } catch (IOException e) {
                         // ServerSocketが閉じられた場合は正常終了
                         if (serverSocket != null && serverSocket.isClosed()) {
-                            Log.d(TAG, "Server socket closed, exiting receive loop");
+                            nativeLog("d", "Server socket closed, exiting receive loop");
                             break;
                         }
                         
-                        Log.e(TAG, "File receive error", e);
+                        nativeLog("e", "File receive error", e);
                         
                         if (isServerRunning.get()) {
                             JSObject errorResult = new JSObject();
@@ -827,10 +827,10 @@ public class WifiDirectPlugin extends Plugin {
                     }
                 }
                 
-                Log.d(TAG, "📡 File server stopped");
+                nativeLog("d", "📡 File server stopped");
                 
             } catch (IOException e) {
-                Log.e(TAG, "Failed to start file server", e);
+                nativeLog("e", "Failed to start file server", e);
                 isServerStarting.set(false);  // 🔧 エラー時もフラグを下げる
                 
                 JSObject errorResult = new JSObject();
@@ -869,7 +869,7 @@ public class WifiDirectPlugin extends Plugin {
                 try {
                     serverSocket.close();
                 } catch (IOException e) {
-                    Log.e(TAG, "Error closing server socket", e);
+                    nativeLog("e", "Error closing server socket", e);
                 }
                 serverSocket = null;
             }
@@ -881,6 +881,68 @@ public class WifiDirectPlugin extends Plugin {
         }
     }
     
+    /**
+     * Writes to logcat and forwards the line to JS ("nativeLog" event), so the in-app
+     * debug log export also shows what happened on the native side.
+     */
+    private void nativeLog(String level, String message) {
+        nativeLog(level, message, null);
+    }
+
+    private void nativeLog(String level, String message, Throwable error) {
+        String jsLevel;
+        switch (level) {
+            case "e":
+                Log.e(TAG, message, error);
+                jsLevel = "error";
+                break;
+            case "w":
+                Log.w(TAG, message, error);
+                jsLevel = "warning";
+                break;
+            default:
+                Log.d(TAG, message, error);
+                jsLevel = "debug";
+                break;
+        }
+        JSObject entry = new JSObject();
+        entry.put("level", jsLevel);
+        entry.put("message", error == null ? message : message + ": " + error);
+        notifyListeners("nativeLog", entry);
+    }
+
+    /** Logs the current group's band/channel and members, the usual reason a peer cannot be seen. */
+    private void logGroupInfo(String reason) {
+        if (manager == null || channel == null) {
+            return;
+        }
+        try {
+            manager.requestGroupInfo(channel, group -> {
+                if (group == null) {
+                    nativeLog("d", "Group info (" + reason + "): no group");
+                    return;
+                }
+                StringBuilder clients = new StringBuilder();
+                for (WifiP2pDevice client : group.getClientList()) {
+                    if (clients.length() > 0) clients.append(", ");
+                    clients.append(client.deviceName).append(" [").append(client.deviceAddress).append("]");
+                }
+                String frequency = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    ? group.getFrequency() + " MHz"
+                    : "unknown (Android < 10)";
+                WifiP2pDevice owner = group.getOwner();
+                nativeLog("d", "Group info (" + reason + "): isGroupOwner=" + group.isGroupOwner()
+                    + ", frequency=" + frequency
+                    + ", interface=" + group.getInterface()
+                    + ", owner=" + (owner != null ? owner.deviceName + " [" + owner.deviceAddress + "]" : "null")
+                    + ", clients=" + group.getClientList().size()
+                    + (clients.length() > 0 ? " (" + clients + ")" : ""));
+            });
+        } catch (SecurityException e) {
+            nativeLog("w", "Group info unavailable (permission)", e);
+        }
+    }
+
     private void unregisterReceiverQuietly() {
         if (receiver != null) {
             try {
@@ -899,7 +961,7 @@ public class WifiDirectPlugin extends Plugin {
             try {
                 return InetAddress.getByName(ownerAddress);
             } catch (UnknownHostException e) {
-                Log.w(TAG, "Invalid group owner address: " + ownerAddress);
+                nativeLog("w", "Invalid group owner address: " + ownerAddress);
             }
         }
         try {
@@ -914,7 +976,7 @@ public class WifiDirectPlugin extends Plugin {
                 }
             }
         } catch (SocketException e) {
-            Log.w(TAG, "Failed to enumerate network interfaces", e);
+            nativeLog("w", "Failed to enumerate network interfaces", e);
         }
         return null;
     }
@@ -965,7 +1027,7 @@ public class WifiDirectPlugin extends Plugin {
         
         notifyListeners("wifiP2pStateChanged", data);
         
-        Log.d(TAG, "Wi-Fi P2P state: " + 
+        nativeLog("d", "Wi-Fi P2P state: " + 
             (state == WifiP2pManager.WIFI_P2P_STATE_ENABLED ? "enabled" : "disabled"));
     }
     
@@ -978,8 +1040,8 @@ public class WifiDirectPlugin extends Plugin {
             peers.clear();
             peers.addAll(peerList.getDeviceList());
             
-            Log.d(TAG, "=== Peers Changed Event ===");
-            Log.d(TAG, "Found " + peers.size() + " peer(s)");
+            nativeLog("d", "=== Peers Changed Event ===");
+            nativeLog("d", "Found " + peers.size() + " peer(s)");
             
             try {
                 JSONArray peersArray = new JSONArray();
@@ -992,9 +1054,9 @@ public class WifiDirectPlugin extends Plugin {
                     peer.put("secondaryDeviceType", device.secondaryDeviceType);
                     peer.put("status", getDeviceStatus(device.status));
                     
-                    Log.d(TAG, "  Device: " + device.deviceName);
-                    Log.d(TAG, "    Address: " + device.deviceAddress);
-                    Log.d(TAG, "    Status: " + getDeviceStatus(device.status) + " (" + device.status + ")");
+                    nativeLog("d", "  Device: " + device.deviceName);
+                    nativeLog("d", "    Address: " + device.deviceAddress);
+                    nativeLog("d", "    Status: " + getDeviceStatus(device.status) + " (" + device.status + ")");
                     
                     peersArray.put(peer);
                 }
@@ -1003,10 +1065,10 @@ public class WifiDirectPlugin extends Plugin {
                 data.put("peers", peersArray);
                 
                 notifyListeners("peersChanged", data);
-                Log.d(TAG, "=== End Peers Changed Event ===");
+                nativeLog("d", "=== End Peers Changed Event ===");
                 
             } catch (JSONException e) {
-                Log.e(TAG, "Error creating peers JSON", e);
+                nativeLog("e", "Error creating peers JSON", e);
             }
         });
     }
@@ -1018,15 +1080,15 @@ public class WifiDirectPlugin extends Plugin {
         
         NetworkInfo networkInfo = intent.getParcelableExtra(WifiP2pManager.EXTRA_NETWORK_INFO);
         
-        Log.d(TAG, "=== Connection Changed Event ===");
+        nativeLog("d", "=== Connection Changed Event ===");
         if (networkInfo != null) {
-            Log.d(TAG, "NetworkInfo state: " + networkInfo.getState());
-            Log.d(TAG, "NetworkInfo detailed state: " + networkInfo.getDetailedState());
-            Log.d(TAG, "NetworkInfo isConnected: " + networkInfo.isConnected());
+            nativeLog("d", "NetworkInfo state: " + networkInfo.getState());
+            nativeLog("d", "NetworkInfo detailed state: " + networkInfo.getDetailedState());
+            nativeLog("d", "NetworkInfo isConnected: " + networkInfo.isConnected());
         }
         
         if (networkInfo != null && networkInfo.isConnected()) {
-            Log.d(TAG, "Network is connected, requesting connection info...");
+            nativeLog("d", "Network is connected, requesting connection info...");
             // 接続情報を取得
             manager.requestConnectionInfo(channel, info -> {
                 connectionInfo = info;
@@ -1036,10 +1098,11 @@ public class WifiDirectPlugin extends Plugin {
                     groupOwnerAddress = info.groupOwnerAddress.getHostAddress();
                 }
                 
-                Log.d(TAG, "✅ Connected successfully!");
-                Log.d(TAG, "Group Formed: " + info.groupFormed);
-                Log.d(TAG, "Is Group Owner: " + isGroupOwner);
-                Log.d(TAG, "Group Owner Address: " + groupOwnerAddress);
+                nativeLog("d", "✅ Connected successfully!");
+                logGroupInfo("connection changed");
+                nativeLog("d", "Group Formed: " + info.groupFormed);
+                nativeLog("d", "Is Group Owner: " + isGroupOwner);
+                nativeLog("d", "Group Owner Address: " + groupOwnerAddress);
                 
                 JSObject data = new JSObject();
                 data.put("groupFormed", info.groupFormed);
@@ -1050,7 +1113,7 @@ public class WifiDirectPlugin extends Plugin {
             });
         } else {
             // 切断された
-            Log.d(TAG, "❌ Connection lost or not established");
+            nativeLog("d", "❌ Connection lost or not established");
             connectionInfo = null;
             isGroupOwner = false;
             groupOwnerAddress = null;
@@ -1062,9 +1125,9 @@ public class WifiDirectPlugin extends Plugin {
             
             notifyListeners("connectionChanged", data);
             
-            Log.d(TAG, "Disconnected");
+            nativeLog("d", "Disconnected");
         }
-        Log.d(TAG, "=== End Connection Changed Event ===");
+        nativeLog("d", "=== End Connection Changed Event ===");
     }
     
     // Android stops peer discovery on its own (about two minutes, or once a group forms);
@@ -1072,7 +1135,7 @@ public class WifiDirectPlugin extends Plugin {
     private void handleDiscoveryChanged(Intent intent) {
         int state = intent.getIntExtra(WifiP2pManager.EXTRA_DISCOVERY_STATE, -1);
         boolean discovering = state == WifiP2pManager.WIFI_P2P_DISCOVERY_STARTED;
-        Log.d(TAG, "Peer discovery " + (discovering ? "started" : "stopped"));
+        nativeLog("d", "Peer discovery " + (discovering ? "started" : "stopped"));
 
         JSObject data = new JSObject();
         data.put("discovering", discovering);
@@ -1085,7 +1148,9 @@ public class WifiDirectPlugin extends Plugin {
         );
         
         if (device != null) {
-            Log.d(TAG, "This device: " + device.deviceName + " (" + device.deviceAddress + ")");
+            nativeLog("d", "This device: " + device.deviceName + " (" + device.deviceAddress + "), status="
+                + getDeviceStatus(device.status) + ", Android " + Build.VERSION.RELEASE
+                + " (" + Build.MANUFACTURER + " " + Build.MODEL + ")");
         }
     }
     

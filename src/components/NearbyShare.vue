@@ -225,6 +225,14 @@
           </div>
         </ion-card-content>
       </div>
+
+      <!-- 不具合調査用: JSとネイティブ側のログをテキストで書き出して共有する -->
+      <div class="debug-log-section">
+        <ion-button fill="clear" size="small" color="medium" @click="handleExportLogs">
+          <ion-icon :icon="documentTextOutline" slot="start"></ion-icon>
+          {{ t('nearbyShare.exportLogs') }}
+        </ion-button>
+      </div>
     </ion-card>
   </ion-content>
 </template>
@@ -269,6 +277,7 @@ import {
   warningOutline,
   closeCircle,
   refresh,
+  documentTextOutline,
 } from 'ionicons/icons';
 import { useWifiDirectShare } from '@/composables/useWifiDirectShare';
 
@@ -414,6 +423,22 @@ watch(showSendButton, (newVal) => {
 });
 
 // ✅ ログ出力ハンドラ
+const handleExportLogs = async () => {
+  try {
+    await debugLogger.exportLogs();
+  } catch (err: any) {
+    // Closing the share sheet is not an error.
+    if (/cancel/i.test(err?.message || '')) return;
+    const toast = await toastController.create({
+      message: t('nearbyShare.exportLogsFailed', { error: err?.message || String(err) }),
+      duration: 3000,
+      position: 'bottom',
+      color: 'danger',
+    });
+    await toast.present();
+  }
+};
+
 const handleStart = async () => {
   const timestamp = new Date().toISOString();
   const clickId = Math.random().toString(36).substr(2, 9);
@@ -641,6 +666,12 @@ ion-segment-button {
   font-size: 12px;
   color: var(--ion-color-medium);
   margin-top: 4px;
+}
+
+.debug-log-section {
+  display: flex;
+  justify-content: center;
+  padding: 0 0 8px;
 }
 
 .rescan-button {

@@ -192,6 +192,12 @@ export function useWifiDirectShare() {
     });
     listeners.push(peersListener);
 
+    // ネイティブ側のログをデバッグログに取り込む（「デバッグログを書き出す」で確認できる）
+    const nativeLogListener = WifiDirect.addListener('nativeLog', (data) => {
+      debugLogger.addLog(data.level, 'Native', data.message);
+    });
+    listeners.push(nativeLogListener);
+
     // 検索の開始/停止イベント: 止まったら必要に応じて再開する
     const discoveryListener = WifiDirect.addListener('discoveryStateChanged', (data) => {
       debugLogger.addLog('debug', 'WiFiDirect', 'discoveryStateChanged', data);
@@ -490,11 +496,11 @@ export function useWifiDirectShare() {
       addLog('info', t('nearbyShare.systemMessages.initializing'));
       progress.value = { status: 'discovering', message: t('nearbyShare.systemMessages.initializing') };
 
+      // イベントリスナーをセットアップ（initialize中のネイティブログも記録するため先に登録）
+      await setupListeners();
+
       // Wi-Fi Directを初期化
       await WifiDirect.initialize();
-      
-      // イベントリスナーをセットアップ
-      await setupListeners();
 
       // ✅ 受信モード: Autonomous Group Owner として起動し、接続を待つ
       if (mode === 'receive') {

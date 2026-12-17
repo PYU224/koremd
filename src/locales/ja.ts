@@ -87,6 +87,8 @@ export default {
     noDevices: 'デバイスが見つかりません',
     searching: 'デバイスを検索中...',
     rescan: '再検索',
+    exportLogs: 'デバッグログを書き出す',
+    exportLogsFailed: 'ログの書き出しに失敗しました: {error}',
     tapToSend: '📤 タップして送信',
     connecting: '⏳ 接続中...',
     contentPreview: '{length} 文字のMarkdownを送信します',

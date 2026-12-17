@@ -14,6 +14,8 @@ Android versionCode: **21**
 
 - Preview spacing: lines separated by `<br>` or a line break sit closer together, while a blank line between paragraphs leaves a wider gap. Wrapped long lines keep their spacing. / プレビューで、`<br>`や改行で区切った行の間隔を詰め、空行による段落の間隔を少し広げました。長い文の折り返し部分の行間はそのままです。
 
+- "Export debug log" button on the sharing screen; the log now also includes native Wi-Fi Direct events such as the group's frequency. / 共有画面に「デバッグログを書き出す」ボタンを追加しました。グループの周波数などAndroid側のWi-Fi Directの動作も記録されます。
+
 ### Fixed / 修正・改善
 
 - Keep saving the open document when a file is received over Wi-Fi Direct. / Wi-Fi Directでファイルを受信しても、編集中のファイルの自動保存が止まらないよう修正しました。

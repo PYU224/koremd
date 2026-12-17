@@ -89,6 +89,14 @@ export interface WifiDirectPlugin {
   ): Promise<PluginListenerHandle>;
 
   /**
+   * Native log lines, forwarded for the in-app debug log
+   */
+  addListener(
+    eventName: 'nativeLog',
+    listenerFunc: (data: NativeLogEvent) => void
+  ): Promise<PluginListenerHandle>;
+
+  /**
    * Listen for peer discovery starting or stopping
    */
   addListener(
@@ -154,6 +162,11 @@ export interface WifiP2pDevice {
 
 export interface WifiP2pStateChangedEvent {
   enabled: boolean;
+}
+
+export interface NativeLogEvent {
+  level: 'debug' | 'warning' | 'error';
+  message: string;
 }
 
 export interface DiscoveryStateChangedEvent {

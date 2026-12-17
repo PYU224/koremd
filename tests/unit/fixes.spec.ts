@@ -51,6 +51,7 @@ vi.mock('@ionic/vue', () => {
 });
 
 import { useWifiDirectShare } from '@/composables/useWifiDirectShare';
+import { useDebugLogger } from '@/composables/useDebugLogger';
 import { useFileStore } from '@/stores/fileStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { ensureMarkdownExtension, sanitizeFileName } from '@/utils/markdown';
@@ -176,6 +177,21 @@ describe('peer discovery', () => {
     await share.rescanPeers();
     expect(share.peers.value).toHaveLength(0);
     expect(plugin.discoverPeers).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('debug log', () => {
+  it('records native log lines, including those sent during initialize', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('send');
+    await vi.runAllTimersAsync();
+    await started;
+    await plugin.emit('nativeLog', { level: 'warning', message: 'Group info: frequency=5180 MHz' });
+
+    const text = useDebugLogger().getFormattedLogs();
+    expect(text).toContain('[WARNING] [Native]');
+    expect(text).toContain('frequency=5180 MHz');
   });
 });
 
