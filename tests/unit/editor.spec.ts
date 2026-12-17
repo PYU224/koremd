@@ -57,8 +57,35 @@ describe('Markdown preview', () => {
     const wrapper = mount(MarkdownPreview, { props: { content: '一行目<br>二行目\n三行目\n\n別の段落', fontSize: 18, fontFamily: 'serif' } });
     wrappers.push(wrapper);
     expect(wrapper.findAll('p')).toHaveLength(2);
-    expect(wrapper.findAll('p')[0].findAll('br')).toHaveLength(2);
+    const lines = wrapper.findAll('p')[0].findAll('.md-line');
+    expect(lines.map(line => line.text())).toEqual(['一行目', '二行目', '三行目']);
+    expect(wrapper.findAll('p')[1].findAll('.md-line')).toHaveLength(0);
     expect(wrapper.attributes('style')).toContain('font-size: 18px');
+  });
+  it('splits br lines inside emphasis without losing the formatting', () => {
+    const div = document.createElement('div');
+    div.innerHTML = renderMarkdown('a\n**b\nc** [d\ne](https://example.com)');
+    const lines = Array.from(div.querySelectorAll('p > .md-line'));
+    expect(lines.map(line => line.textContent)).toEqual(['a', 'b', 'c d', 'e']);
+    expect(lines[1].querySelector('strong')?.textContent).toBe('b');
+    expect(lines[2].querySelector('strong')?.textContent).toBe('c');
+    expect(lines[3].querySelector('a')?.getAttribute('href')).toBe('https://example.com');
+    expect(div.querySelector('br')).toBeNull();
+  });
+  it('keeps an empty line for consecutive br tags but not for a trailing one', () => {
+    const div = document.createElement('div');
+    div.innerHTML = renderMarkdown('a<br><br>b<br>');
+    const lines = Array.from(div.querySelectorAll('p > .md-line'));
+    expect(lines.map(line => line.textContent)).toEqual(['a', '', 'b']);
+    expect(lines[1].classList.contains('md-line-empty')).toBe(true);
+  });
+  it('groups br lines in simple list items and leaves nested lists alone', () => {
+    const div = document.createElement('div');
+    div.innerHTML = renderMarkdown('- x\n  y\n- z\n  - n');
+    const items = div.querySelectorAll('li');
+    expect(Array.from(items[0].querySelectorAll('.md-line')).map(l => l.textContent)).toEqual(['x', 'y']);
+    expect(items[1].querySelector('.md-line')).toBeNull();
+    expect(items[1].querySelector('ul')).not.toBeNull();
   });
   it('continues to sanitize imported HTML while preserving code text', () => {
     const html = renderMarkdown('<img src=x onerror="alert(1)"><script>alert(1)</script>\n\n```html\n<b>text</b>\n```');
