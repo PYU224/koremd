@@ -15,8 +15,18 @@ export const useSettingsStore = defineStore('settings', () => {
   // 設定の読み込み
   function loadSettings() {
     const data = localStorage.getItem(STORAGE_KEY);
+    let stored: Partial<AppSettings> | null = null;
     if (data) {
-      settings.value = { ...settings.value, ...JSON.parse(data) };
+      try {
+        const parsed = JSON.parse(data);
+        stored = parsed && typeof parsed === 'object' ? parsed : null;
+      } catch (error) {
+        // A corrupted value must not stop the app from starting; fall back to defaults.
+        console.error('Failed to parse settings, using defaults:', error);
+      }
+    }
+    if (stored) {
+      settings.value = { ...settings.value, ...stored };
     } else {
       // システム言語を検出
       const browserLang = navigator.language.toLowerCase();

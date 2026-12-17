@@ -1,46 +1,32 @@
 import { Capacitor } from '@capacitor/core';
+import { WifiDirect } from '@/plugins/wifi-direct';
+import type { WifiDirectPermissionAlias } from '@/plugins/wifi-direct/definitions';
 
-/**
- * Wi-Fi Direct に必要な権限をリクエストする
- *
- * @capacitor/geolocation は GMS (Google Mobile Services) を引き込むため使用不可。
- * WebView の navigator.geolocation 経由で Android のシステムダイアログを表示する。
- */
-export async function requestWifiDirectPermissions(): Promise<boolean> {
-  if (Capacitor.getPlatform() !== 'android') {
-    return true;
-  }
-
-  return new Promise((resolve) => {
-    if (!navigator.geolocation) {
-      console.warn('[Permissions] navigator.geolocation not available');
-      resolve(true);
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      () => {
-        console.log('[Permissions] Location permission granted');
-        resolve(true);
-      },
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          console.warn('[Permissions] Location permission denied');
-          resolve(false);
-        } else {
-          // POSITION_UNAVAILABLE / TIMEOUT はダイアログは出た（拒否ではない）
-          console.log('[Permissions] Geolocation error (not denial):', err.message);
-          resolve(true);
-        }
-      },
-      { timeout: 5000, maximumAge: 0 }
-    );
-  });
+export interface WifiDirectPermissionResult {
+  granted: boolean;
+  permission: WifiDirectPermissionAlias;
 }
 
 /**
- * 権限が永久拒否された場合の設定画面誘導メッセージ
+ * Wi-Fi Direct に必要な実行時権限をリクエストする。
+ *
+ * Android 13以上は「付近のデバイス」(NEARBY_WIFI_DEVICES)、
+ * Android 12以下は位置情報 (ACCESS_FINE_LOCATION) が必要。
+ * どちらを要求するかはネイティブ側が OS のバージョンから判断する。
+ * (@capacitor/geolocation は GMS を引き込むため使わない)
  */
-export function getPermissionDeniedMessage(): string {
-  return '位置情報の権限が必要です。\n\n設定 → アプリ → これMD(マジ)? → 権限 → 位置情報\n→「アプリの使用中のみ許可」を選択してください。';
+export async function requestWifiDirectPermissions(): Promise<WifiDirectPermissionResult> {
+  if (Capacitor.getPlatform() !== 'android') {
+    return { granted: true, permission: 'nearbyDevices' };
+  }
+  return WifiDirect.ensurePermissions();
+}
+
+/**
+ * 権限が拒否された場合に表示する、設定画面への誘導メッセージの翻訳キー
+ */
+export function getPermissionDeniedMessageKey(permission: WifiDirectPermissionAlias): string {
+  return permission === 'location'
+    ? 'nearbyShare.systemMessages.permissionMessageLocation'
+    : 'nearbyShare.systemMessages.permissionMessageNearby';
 }

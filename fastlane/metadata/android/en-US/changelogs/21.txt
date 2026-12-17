@@ -1,0 +1,3 @@
+Fixed saving the open document while receiving over Wi-Fi Direct, and prevented duplicate received files.
+Transfers are now limited to the Wi-Fi Direct group and 10 MB, and Android 13+ asks for the Nearby devices permission.
+Unreadable saved data is kept instead of overwritten, export names are made safe, and unused permissions were removed.

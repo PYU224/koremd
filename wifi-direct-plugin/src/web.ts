@@ -5,6 +5,9 @@ export class WifiDirectWeb extends WebPlugin implements WifiDirectPlugin {
   async initialize(): Promise<{ success: boolean }> {
     return { success: false };
   }
+  async ensurePermissions(): Promise<{ granted: boolean; permission: 'nearbyDevices' | 'location' }> {
+    return { granted: false, permission: 'nearbyDevices' };
+  }
   async discoverPeers(): Promise<{ success: boolean }> {
     return { success: false };
   }
@@ -26,7 +29,7 @@ export class WifiDirectWeb extends WebPlugin implements WifiDirectPlugin {
   async sendFile(_options: { filePath: string; hostAddress: string; port?: number }): Promise<{ success: boolean; fileName: string; bytesTransferred: number }> {
     return { success: false, fileName: '', bytesTransferred: 0 };
   }
-  async startFileServer(_options: { savePath: string; port?: number }): Promise<{ success: boolean; port: number }> {
+  async startFileServer(_options?: { port?: number }): Promise<{ success: boolean; port: number }> {
     return { success: false, port: 0 };
   }
   async stopFileServer(): Promise<{ success: boolean }> {
@@ -38,4 +41,4 @@ export class WifiDirectWeb extends WebPlugin implements WifiDirectPlugin {
   async removeAllListeners(): Promise<void> {
     return;
   }
-}
+}

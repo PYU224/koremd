@@ -26,8 +26,10 @@ import androidx.annotation.NonNull;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.PermissionCallback;
 import com.getcapacitor.annotation.Permission;
 
 import org.json.JSONArray;
@@ -62,6 +64,11 @@ public class WifiDirectPlugin extends Plugin {
     
     private static final String TAG = "WifiDirectPlugin";
     private static final int FILE_TRANSFER_PORT = 8988;
+    // Wire format: 256-byte NUL-padded UTF-8 file name, 8-byte big-endian size, body.
+    private static final int FILE_NAME_HEADER_BYTES = 256;
+    // Markdown documents are small; cap transfers so a peer cannot exhaust storage or memory.
+    private static final long MAX_FILE_SIZE_BYTES = 10L * 1024 * 1024;
+    private static final int CLIENT_SOCKET_TIMEOUT_MS = 30000;
     
     private WifiP2pManager manager;
     private WifiP2pManager.Channel channel;
@@ -70,8 +77,8 @@ public class WifiDirectPlugin extends Plugin {
     
     private final List<WifiP2pDevice> peers = new ArrayList<>();
     private WifiP2pInfo connectionInfo;
-    private boolean isGroupOwner = false;
-    private String groupOwnerAddress = null;
+    private volatile boolean isGroupOwner = false;
+    private volatile String groupOwnerAddress = null;
     
     private ServerSocket serverSocket;
     private Thread serverThread;
@@ -96,8 +103,20 @@ public class WifiDirectPlugin extends Plugin {
     @PluginMethod
     public void initialize(PluginCall call) {
         Context context = getContext();
-        
+
+        // Repeated sharing sessions call initialize() again; release the previous
+        // receiver and channel so events are not delivered more than once.
+        unregisterReceiverQuietly();
+        if (channel != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            channel.close();
+        }
+        channel = null;
+
         manager = (WifiP2pManager) context.getSystemService(Context.WIFI_P2P_SERVICE);
+        if (manager == null) {
+            call.reject("Wi-Fi Direct is not supported on this device");
+            return;
+        }
         channel = manager.initialize(context, context.getMainLooper(), null);
         
         // 既存の接続をクリーンアップ
@@ -178,6 +197,36 @@ public class WifiDirectPlugin extends Plugin {
         checkPermissions(call);
     }
     
+    /**
+     * Requests the runtime permission Wi-Fi Direct needs on this Android version:
+     * NEARBY_WIFI_DEVICES on Android 13+, fine location on Android 12 and below.
+     */
+    @PluginMethod
+    public void ensurePermissions(PluginCall call) {
+        String alias = getRequiredPermissionAlias();
+        if (getPermissionState(alias) == PermissionState.GRANTED) {
+            resolvePermissionResult(call, alias);
+            return;
+        }
+        requestPermissionForAlias(alias, call, "ensurePermissionsCallback");
+    }
+
+    @PermissionCallback
+    private void ensurePermissionsCallback(PluginCall call) {
+        resolvePermissionResult(call, getRequiredPermissionAlias());
+    }
+
+    private String getRequiredPermissionAlias() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ? "nearbyDevices" : "location";
+    }
+
+    private void resolvePermissionResult(PluginCall call, String alias) {
+        JSObject result = new JSObject();
+        result.put("granted", getPermissionState(alias) == PermissionState.GRANTED);
+        result.put("permission", alias);
+        call.resolve(result);
+    }
+
     private void verifyRequiredPermissions(PluginCall call) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             // Android 13+
@@ -414,14 +463,8 @@ public class WifiDirectPlugin extends Plugin {
                 connectionInfo = null;
                 isGroupOwner = false;
                 groupOwnerAddress = null;
-                
-                // 状態をリセット
-                try {
-                    Thread.sleep(500);
-                } catch (InterruptedException e) {
-                    Log.e(TAG, "Sleep interrupted", e);
-                }
-                
+
+                // This callback runs on the main thread, so do not sleep here.
                 JSObject result = new JSObject();
                 result.put("success", true);
                 call.resolve(result);
@@ -543,6 +586,10 @@ public class WifiDirectPlugin extends Plugin {
                 }
                 
                 long fileSize = file.length();
+                if (fileSize > MAX_FILE_SIZE_BYTES) {
+                    call.reject("File is too large to send (max " + (MAX_FILE_SIZE_BYTES / (1024 * 1024)) + " MB)");
+                    return;
+                }
                 
                 Log.d(TAG, "Connecting to " + hostAddress + ":" + port);
                 
@@ -553,18 +600,20 @@ public class WifiDirectPlugin extends Plugin {
                 outputStream = socket.getOutputStream();
                 fileInputStream = new FileInputStream(file);
                 
-                // ファイル名を送信（最初の256バイト）
-                byte[] fileNameBytes = file.getName().getBytes("UTF-8");
-                byte[] header = new byte[256];
-                System.arraycopy(fileNameBytes, 0, header, 0, 
-                    Math.min(fileNameBytes.length, 255));
+                // ファイル名を送信（256バイト、NUL埋め）
+                byte[] fileNameBytes = file.getName().getBytes(StandardCharsets.UTF_8);
+                int nameLength = Math.min(fileNameBytes.length, FILE_NAME_HEADER_BYTES - 1);
+                // Do not cut a multi-byte UTF-8 character in half.
+                while (nameLength > 0 && nameLength < fileNameBytes.length
+                        && (fileNameBytes[nameLength] & 0xC0) == 0x80) {
+                    nameLength--;
+                }
+                byte[] header = new byte[FILE_NAME_HEADER_BYTES];
+                System.arraycopy(fileNameBytes, 0, header, 0, nameLength);
                 outputStream.write(header);
                 
-                // ファイルサイズを送信（8バイト）
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                DataOutputStream dos = new DataOutputStream(baos);
-                dos.writeLong(fileSize);
-                outputStream.write(baos.toByteArray());
+                // ファイルサイズを送信（8バイト、ビッグエンディアン）
+                new DataOutputStream(outputStream).writeLong(fileSize);
                 
                 // ファイルデータを送信
                 byte[] buffer = new byte[8192];
@@ -609,11 +658,13 @@ public class WifiDirectPlugin extends Plugin {
     
     @PluginMethod
     public void startFileServer(PluginCall call) {
-        String savePath = call.getString("savePath");
         int port = call.getInt("port", FILE_TRANSFER_PORT);
 
-        if (savePath == null || savePath.isEmpty()) {
-            call.reject("Save path is required");
+        // Only listen on the Wi-Fi Direct interface. Binding to all interfaces would let
+        // anyone on the same infrastructure Wi-Fi network push files into the app.
+        final InetAddress bindAddress = resolveP2pBindAddress();
+        if (bindAddress == null) {
+            call.reject("Wi-Fi Direct group is not ready");
             return;
         }
 
@@ -651,17 +702,16 @@ public class WifiDirectPlugin extends Plugin {
                 Log.e(TAG, "Sleep interrupted", e);
             }
 
-            // 保存パスを保存（複数回の受信で使用）
-            final String baseSavePath = savePath;
-
             serverThread = new Thread(() -> {
             try {
-                serverSocket = new ServerSocket(port);
+                serverSocket = new ServerSocket();
+                // SO_REUSEADDR only takes effect when set before bind().
                 serverSocket.setReuseAddress(true);
+                serverSocket.bind(new InetSocketAddress(bindAddress, port));
                 isServerRunning.set(true);
                 isServerStarting.set(false);  // 🔧 ServerSocket作成完了、フラグを下げる
                 
-                Log.d(TAG, "📡 File server started on port " + port);
+                Log.d(TAG, "📡 File server started on " + bindAddress.getHostAddress() + ":" + port);
                 
                 JSObject startResult = new JSObject();
                 startResult.put("success", true);
@@ -672,62 +722,61 @@ public class WifiDirectPlugin extends Plugin {
                 while (isServerRunning.get() && !serverSocket.isClosed()) {
                     Socket client = null;
                     InputStream inputStream = null;
-                    FileOutputStream fileOutputStream = null;
                     
                     try {
                         Log.d(TAG, "⏳ Waiting for client connection...");
                         
                         // クライアント接続を待機
                         client = serverSocket.accept();
-                        Log.d(TAG, "✅ Client connected: " + client.getInetAddress());
-                        
+                        InetAddress clientAddress = client.getInetAddress();
+                        Log.d(TAG, "✅ Client connected: " + clientAddress);
+
+                        if (!isSameSubnet24(bindAddress, clientAddress)) {
+                            Log.w(TAG, "Rejected connection from outside the Wi-Fi Direct group: " + clientAddress);
+                            continue;
+                        }
+
+                        // A stalled peer must not block the receive loop forever.
+                        client.setSoTimeout(CLIENT_SOCKET_TIMEOUT_MS);
                         inputStream = client.getInputStream();
+                        DataInputStream in = new DataInputStream(new BufferedInputStream(inputStream));
                         
-                        // ファイル名を受信（256バイト）
-                        byte[] header = new byte[256];
-                        inputStream.read(header);
-                        String fileName = new String(header, "UTF-8").trim();
-                        fileName = fileName.replaceAll("[\\x00]", ""); // null文字を削除
+                        // ファイル名を受信（256バイト）。read()は途中までしか読まない場合があるためreadFullyを使う
+                        byte[] header = new byte[FILE_NAME_HEADER_BYTES];
+                        in.readFully(header);
+                        int nameLength = 0;
+                        while (nameLength < header.length && header[nameLength] != 0) {
+                            nameLength++;
+                        }
+                        String fileName = new String(header, 0, nameLength, StandardCharsets.UTF_8).trim();
                         
                         if (fileName.isEmpty()) {
                             fileName = "received_file_" + System.currentTimeMillis();
                         }
                         
                         // ファイルサイズを受信（8バイト）
-                        byte[] sizeBytes = new byte[8];
-                        inputStream.read(sizeBytes);
-                        DataInputStream dis = new DataInputStream(
-                            new ByteArrayInputStream(sizeBytes)
-                        );
-                        long fileSize = dis.readLong();
+                        long fileSize = in.readLong();
+                        if (fileSize < 0 || fileSize > MAX_FILE_SIZE_BYTES) {
+                            throw new IOException("Rejected file size: " + fileSize + " bytes (max "
+                                + (MAX_FILE_SIZE_BYTES / (1024 * 1024)) + " MB)");
+                        }
                         
                         Log.d(TAG, "📥 Receiving file: " + fileName + " (" + fileSize + " bytes)");
                         
-                        // タイムスタンプ付きのファイル名を生成
-                        String timestamp = String.valueOf(System.currentTimeMillis());
-                        String uniqueSavePath = baseSavePath.replace(
-                            new File(baseSavePath).getName(),
-                            "markdown_" + timestamp + ".md"
-                        );
-                        
-                        // 保存ディレクトリを作成
-                        File saveDir = new File(uniqueSavePath).getParentFile();
-                        if (saveDir != null && !saveDir.exists()) {
-                            saveDir.mkdirs();
-                        }
-                        
-                        // ファイルを受信
-                        File outputFile = new File(uniqueSavePath);
-                        fileOutputStream = new FileOutputStream(outputFile);
-                        
+                        // 本文はメモリ上で受信する（上限付き）。ディスクに一時ファイルを残さない
+                        ByteArrayOutputStream received = new ByteArrayOutputStream((int) fileSize);
                         byte[] buffer = new byte[8192];
-                        int bytesRead;
                         long totalBytes = 0;
                         long lastProgressUpdate = 0;
                         
-                        while (totalBytes < fileSize && 
-                               (bytesRead = inputStream.read(buffer)) != -1) {
-                            fileOutputStream.write(buffer, 0, bytesRead);
+                        while (totalBytes < fileSize) {
+                            int toRead = (int) Math.min(buffer.length, fileSize - totalBytes);
+                            int bytesRead = in.read(buffer, 0, toRead);
+                            if (bytesRead == -1) {
+                                throw new EOFException("Connection closed after " + totalBytes
+                                    + " of " + fileSize + " bytes");
+                            }
+                            received.write(buffer, 0, bytesRead);
                             totalBytes += bytesRead;
                             
                             // 進捗通知（100KBごと）
@@ -737,31 +786,17 @@ public class WifiDirectPlugin extends Plugin {
                             }
                         }
                         
-                        fileOutputStream.flush();
-                        
                         // 最終進捗通知
                         notifyProgress(fileSize, fileSize);
                         
                         Log.d(TAG, "✅ File received successfully: " + totalBytes + " bytes");
                         
-                        // ファイル内容を読み込む
-                        String fileContent = "";
-                        try {
-                            FileInputStream fis = new FileInputStream(outputFile);
-                            byte[] contentBytes = new byte[(int) outputFile.length()];
-                            fis.read(contentBytes);
-                            fis.close();
-                            fileContent = new String(contentBytes, "UTF-8");
-                            Log.d(TAG, "📄 File content loaded: " + fileContent.length() + " characters");
-                        } catch (Exception e) {
-                            Log.e(TAG, "Failed to read file content", e);
-                        }
+                        String fileContent = new String(received.toByteArray(), StandardCharsets.UTF_8);
                         
                         // 受信完了通知（内容も含める）
                         JSObject completeResult = new JSObject();
                         completeResult.put("success", true);
                         completeResult.put("bytesReceived", totalBytes);
-                        completeResult.put("filePath", outputFile.getAbsolutePath());
                         completeResult.put("fileName", fileName);
                         completeResult.put("fileContent", fileContent);
                         
@@ -785,7 +820,6 @@ public class WifiDirectPlugin extends Plugin {
                         }
                     } finally {
                         // クライアント接続のみクローズ（ServerSocketは維持）
-                        closeQuietly(fileOutputStream);
                         closeQuietly(inputStream);
                         closeQuietly(client);
                     }
@@ -845,7 +879,56 @@ public class WifiDirectPlugin extends Plugin {
         }
     }
     
+    private void unregisterReceiverQuietly() {
+        if (receiver != null) {
+            try {
+                getContext().unregisterReceiver(receiver);
+            } catch (IllegalArgumentException e) {
+                // Already unregistered
+            }
+            receiver = null;
+        }
+    }
+
+    /** Returns this device's IPv4 address on the Wi-Fi Direct group, or null if no group exists. */
+    private InetAddress resolveP2pBindAddress() {
+        String ownerAddress = groupOwnerAddress;
+        if (isGroupOwner && ownerAddress != null) {
+            try {
+                return InetAddress.getByName(ownerAddress);
+            } catch (UnknownHostException e) {
+                Log.w(TAG, "Invalid group owner address: " + ownerAddress);
+            }
+        }
+        try {
+            for (NetworkInterface networkInterface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!networkInterface.isUp() || !networkInterface.getName().startsWith("p2p")) {
+                    continue;
+                }
+                for (InetAddress address : Collections.list(networkInterface.getInetAddresses())) {
+                    if (address instanceof Inet4Address && !address.isLoopbackAddress()) {
+                        return address;
+                    }
+                }
+            }
+        } catch (SocketException e) {
+            Log.w(TAG, "Failed to enumerate network interfaces", e);
+        }
+        return null;
+    }
+
+    /** Wi-Fi Direct groups use a single /24 (192.168.49.0/24 on Android). */
+    private static boolean isSameSubnet24(InetAddress local, InetAddress remote) {
+        if (!(local instanceof Inet4Address) || !(remote instanceof Inet4Address)) {
+            return false;
+        }
+        byte[] a = local.getAddress();
+        byte[] b = remote.getAddress();
+        return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+    }
+
     private void registerReceiver() {
+        unregisterReceiverQuietly();
         receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -1066,18 +1149,15 @@ public class WifiDirectPlugin extends Plugin {
         stopFileServerInternal();
         
         // BroadcastReceiverの解除
-        if (receiver != null) {
-            try {
-                getContext().unregisterReceiver(receiver);
-            } catch (IllegalArgumentException e) {
-                // Already unregistered
-            }
-            receiver = null;
-        }
+        unregisterReceiverQuietly();
         
         // Wi-Fi Directの切断
         if (manager != null && channel != null) {
             manager.removeGroup(channel, null);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                channel.close();
+            }
+            channel = null;
         }
         
         super.handleOnDestroy();

@@ -48,12 +48,8 @@
     
     <!-- ========== Android 13+専用権限 ========== -->
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
         tools:targetApi="tiramisu" />
-    
-    <!-- ========== ファイル転送用権限 ========== -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
+
+    <!-- Files are stored in app-private storage, so no media/storage permissions are needed. -->
 </manifest>

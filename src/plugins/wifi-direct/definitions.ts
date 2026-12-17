@@ -7,6 +7,15 @@ export interface WifiDirectPlugin {
   initialize(): Promise<{ success: boolean }>;
 
   /**
+   * Request the runtime permission Wi-Fi Direct needs on this Android version
+   * (NEARBY_WIFI_DEVICES on Android 13+, fine location on Android 12 and below)
+   */
+  ensurePermissions(): Promise<{
+    granted: boolean;
+    permission: WifiDirectPermissionAlias;
+  }>;
+
+  /**
    * Start discovering nearby peers
    */
   discoverPeers(): Promise<{ success: boolean }>;
@@ -46,10 +55,20 @@ export interface WifiDirectPlugin {
   }>;
 
   /**
-   * Start file server to receive files
+   * Create a Wi-Fi Direct group with this device as the Group Owner
    */
-  startFileServer(options: {
-    savePath: string;
+  createGroup(): Promise<{ success: boolean }>;
+
+  /**
+   * Remove the current Wi-Fi Direct group
+   */
+  removeGroup(): Promise<{ success: boolean }>;
+
+  /**
+   * Start file server to receive files on the Wi-Fi Direct interface.
+   * Received content is delivered in the fileReceived event.
+   */
+  startFileServer(options?: {
     port?: number;
   }): Promise<{
     success: boolean;
@@ -115,6 +134,8 @@ export interface WifiDirectPlugin {
   removeAllListeners(): Promise<void>;
 }
 
+export type WifiDirectPermissionAlias = 'nearbyDevices' | 'location';
+
 export interface WifiP2pDevice {
   deviceName: string;
   deviceAddress: string;
@@ -147,7 +168,6 @@ export interface TransferProgressEvent {
 export interface FileReceivedEvent {
   success: boolean;
   bytesReceived: number;
-  filePath: string;
   fileName: string;
   fileContent?: string; // ✅ 追加: ファイルの内容（JavaプラグインからBase64またはUTF-8で送られる）
 }

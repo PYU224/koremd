@@ -1,5 +1,6 @@
 import { marked } from 'marked';
-import hljs from 'highlight.js';
+// Common languages only (~40), instead of bundling all of highlight.js's grammars.
+import hljs from 'highlight.js/lib/common';
 import DOMPurify from 'dompurify';
 
 // marked v17対応: カスタムレンダラーでシンタックスハイライトを追加
@@ -55,5 +56,11 @@ export function getWordCount(text: string): number {
 }
 
 export function sanitizeFileName(name: string): string {
-  return name.replace(/[<>:"/\\|?*]/g, '_');
+  const cleaned = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim();
+  // Names such as "." or ".." would resolve to a directory, not a file.
+  return /^\.+$/.test(cleaned) ? '_' : cleaned;
+}
+
+export function ensureMarkdownExtension(name: string): string {
+  return /\.(md|markdown|txt)$/i.test(name) ? name : `${name}.md`;
 }
