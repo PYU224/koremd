@@ -73,7 +73,7 @@
             <div v-if="!isGroupOwner" class="send-action-section">
               <ion-chip color="success" class="connection-status-chip">
                 <ion-icon :icon="cloudDownload"></ion-icon>
-                <ion-label>✅ {{ t('nearbyShare.connectionComplete') }}</ion-label>
+                <ion-label>{{ t('nearbyShare.connectionComplete') }}</ion-label>
               </ion-chip>
 
               <p class="connection-ready-message">
@@ -792,7 +792,8 @@ ion-segment-button {
   touch-action: manipulation !important;
   user-select: none; /* テキスト選択を防止 */
   -webkit-tap-highlight-color: rgba(0,0,0,0.1); /* タップ時のハイライト */
-  transition: all 0.3s ease; /* スムーズな色変化 */
+  /* 影はボタン本体(--box-shadow)に付ける。ホスト要素に box-shadow / padding /
+     transform を付けると、送信中の無効化→再有効化で白い枠と本体がずれて描画される */
 }
 
 /* ✅ 接続前の準備中状態（薄い色） */
@@ -801,7 +802,7 @@ ion-segment-button {
   --background-hover: #a5d6a7;
   --background-activated: #a5d6a7;
   --color: #2e7d32; /* 濃い緑の文字 */
-  box-shadow: 0 2px 6px rgba(76, 175, 80, 0.2); /* 薄い影 */
+  --box-shadow: 0 2px 6px rgba(76, 175, 80, 0.2); /* 薄い影 */
   opacity: 0.7;
 }
 
@@ -811,20 +812,8 @@ ion-segment-button {
   --background-hover: #1b5e20; /* さらに濃く */
   --background-activated: #0d3d14; /* 最も濃く */
   --color: white; /* 白いテキスト */
-  box-shadow: 0 4px 12px rgba(76, 175, 80, 0.6); /* 濃い影 */
+  --box-shadow: 0 4px 12px rgba(76, 175, 80, 0.6); /* 濃い影 */
   opacity: 1;
-  animation: pulse-ready 2s infinite; /* 脈動アニメーション */
-}
-
-@keyframes pulse-ready {
-  0%, 100% {
-    box-shadow: 0 4px 12px rgba(76, 175, 80, 0.6);
-    transform: scale(1);
-  }
-  50% {
-    box-shadow: 0 6px 20px rgba(76, 175, 80, 0.8);
-    transform: scale(1.02);
-  }
 }
 
 .primary-send-button ion-icon {
@@ -836,16 +825,6 @@ ion-segment-button {
 /* タップ可能であることを強調 */
 .primary-send-button:not([disabled]) {
   cursor: pointer;
-  padding: 20px;
-}
-
-@keyframes pulse {
-  0%, 100% {
-    box-shadow: 0 4px 12px rgba(76, 175, 80, 0.4);
-  }
-  50% {
-    box-shadow: 0 4px 20px rgba(76, 175, 80, 0.6);
-  }
 }
 
 /* スクロール可能なコンテンツ */

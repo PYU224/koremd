@@ -79,6 +79,20 @@ describe('Markdown preview', () => {
     expect(lines.map(line => line.textContent)).toEqual(['a', '', 'b']);
     expect(lines[1].classList.contains('md-line-empty')).toBe(true);
   });
+  it('treats a <br> tag at the end of a line as one break, like VS Code', () => {
+    const div = document.createElement('div');
+    div.innerHTML = renderMarkdown('一行目<br>\n二行目<br/>\n三行目\n\n次の段落<br><br>\n空行の後');
+    const [first, second] = Array.from(div.querySelectorAll('p'));
+    expect(Array.from(first.querySelectorAll('.md-line')).map(l => l.textContent)).toEqual(['一行目', '二行目', '三行目']);
+    expect(first.querySelector('.md-line-empty')).toBeNull();
+    // Two <br> tags written on purpose still leave an empty line.
+    expect(Array.from(second.querySelectorAll('.md-line')).map(l => l.textContent)).toEqual(['次の段落', '', '空行の後']);
+  });
+  it('applies the same <br> handling inside list items', () => {
+    const div = document.createElement('div');
+    div.innerHTML = renderMarkdown('- a<br>\n  b');
+    expect(Array.from(div.querySelectorAll('li .md-line')).map(l => l.textContent)).toEqual(['a', 'b']);
+  });
   it('groups br lines in simple list items and leaves nested lists alone', () => {
     const div = document.createElement('div');
     div.innerHTML = renderMarkdown('- x\n  y\n- z\n  - n');

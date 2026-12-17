@@ -1,4 +1,4 @@
-import { marked } from 'marked';
+import { marked, type Token } from 'marked';
 // Common languages only (~40), instead of bundling all of highlight.js's grammars.
 import hljs from 'highlight.js/lib/common';
 import DOMPurify from 'dompurify';
@@ -43,13 +43,41 @@ marked.setOptions({
 //  ここでの無害化が唯一の防衛線になる)
 export function renderMarkdown(content: string): string {
   try {
-    const rawHtml = marked(content) as string;
+    const tokens = marked.lexer(content);
+    collapseBrTagLineEnds(tokens);
+    const rawHtml = marked.parser(tokens);
     // Group lines inside an inert <template> first, then sanitize last so that
     // the HTML handed to v-html is exactly what DOMPurify produced.
     return DOMPurify.sanitize(groupBrLines(rawHtml));
   } catch (error) {
     console.error('Failed to render markdown:', error);
     return '<p>Error rendering markdown</p>';
+  }
+}
+
+const BR_TAG = /^<br\s*\/?>$/i;
+
+/**
+ * 行末に書いた <br> タグの直後の改行を、改行1回として扱う。
+ *
+ * breaks: true では改行そのものも <br> になるため、"一行目<br>⏎二行目" が
+ * <br> 2回（＝空行）になってしまう。VS Code などと同じく、<br> の直後の改行は
+ * 無視する。"<br><br>⏎" のように意図して重ねた <br> はそのまま残る。
+ */
+function collapseBrTagLineEnds(tokens: Token[] | undefined): void {
+  if (!Array.isArray(tokens)) return;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i] as any;
+    const next = tokens[i + 1] as any;
+    if (token.type === 'html' && BR_TAG.test(String(token.raw).trim()) && next?.type === 'br') {
+      tokens.splice(i + 1, 1);
+    }
+    collapseBrTagLineEnds(token.tokens);
+    if (Array.isArray(token.items)) token.items.forEach((item: any) => collapseBrTagLineEnds(item.tokens));
+    if (Array.isArray(token.header)) token.header.forEach((cell: any) => collapseBrTagLineEnds(cell.tokens));
+    if (Array.isArray(token.rows)) {
+      token.rows.forEach((row: any[]) => row.forEach((cell: any) => collapseBrTagLineEnds(cell.tokens)));
+    }
   }
 }
 
