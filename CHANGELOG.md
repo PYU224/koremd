@@ -10,11 +10,22 @@ All notable changes to KoreMD (これＭＤ（マジ）？) will be documented i
 
 Android versionCode: **21**
 
+### Added / 追加
+
+- Preview spacing: lines separated by `<br>` or a line break sit closer together, while a blank line between paragraphs leaves a wider gap. Wrapped long lines keep their spacing. / プレビューで、`<br>`や改行で区切った行の間隔を詰め、空行による段落の間隔を少し広げました。長い文の折り返し部分の行間はそのままです。
+
+- "Export debug log" button on the sharing screen; the log now also includes native Wi-Fi Direct events such as the group's frequency. / 共有画面に「デバッグログを書き出す」ボタンを追加しました。グループの周波数などAndroid側のWi-Fi Directの動作も記録されます。
+
 ### Fixed / 修正・改善
 
 - Keep saving the open document when a file is received over Wi-Fi Direct. / Wi-Fi Directでファイルを受信しても、編集中のファイルの自動保存が止まらないよう修正しました。
 - Remove Wi-Fi Direct listeners when sharing stops, so received files are no longer imported twice. / 共有停止時にイベントリスナーが解除されず、受信ファイルが重複して取り込まれる問題を修正しました。
 - Accept transfers only from the Wi-Fi Direct group, limit files to 10 MB, and read the transfer header reliably. / 受信をWi-Fi Directのグループ内からに限定し、10MBの上限と確実なヘッダー読み取りを追加しました。
+- Treat a `<br>` tag at the end of a line as a single line break, as in VS Code; it used to add an empty line. / 行末に書いた`<br>`タグを、VS Codeと同じく改行1回として扱うようにしました（以前は空行が入っていました）。
+- Send once per connection: the send button turns into "Sent" after a successful transfer, and repeated taps no longer send the same file twice. Stopping sharing or reconnecting allows sending again. / 1回の接続につき1回だけ送信するようにしました。送信に成功するとボタンが「送信済み」になり、連打しても同じファイルが二重に送られません。共有の停止や再接続で、再び送信できます。
+- Fix the send button drawing out of place after sending a large file, and the doubled check mark. / 大きなファイルの送信後に送信ボタンがずれて表示される問題と、チェックマークの二重表示を修正しました。
+- Create the receiving group on 2.4 GHz when possible (Android 10+), falling back to the default band. A group that followed a 5 GHz router channel could not be found by the sender. / 受信側のグループを可能な限り2.4GHz帯で作成するようにしました（Android 10以降、失敗時は従来どおり）。5GHzのルーターと同じチャンネルでグループが作られると、送信側から見つけられませんでした。
+- Keep finding the other device after repeated transfers: the receiver now runs peer discovery, discovery restarts when Android stops it, and the sender has a "Search again" button. / 送受信を繰り返すと相手が見つからなくなる問題を修正しました（受信側も検索を行い、検索が止まったら自動で再開し、送信側に「再検索」ボタンを追加）。
 - Request the Nearby devices permission on Android 13 and later. / Android 13以降で「付近のデバイス」権限を正しく要求するようにしました。
 - Keep a copy of unreadable saved data instead of overwriting it, and start with default settings if settings are corrupted. / 保存データが読めない場合は上書きせず退避し、設定が壊れていても起動できるようにしました。
 - Export files with safe names, name received files by date, and translate sharing messages. / エクスポート時のファイル名を安全化し、受信ファイル名を日時にして、共有関連のメッセージを翻訳しました。

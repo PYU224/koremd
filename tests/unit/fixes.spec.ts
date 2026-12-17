@@ -14,6 +14,8 @@ const plugin = vi.hoisted(() => {
       for (const fn of [...(active.get(event) ?? [])]) await fn(data);
     },
     count: () => [...active.values()].reduce((sum, set) => sum + set.size, 0),
+    discoverPeers: vi.fn(async () => ({ success: true })),
+    sendFile: vi.fn(async () => ({ success: true, bytesTransferred: 1, fileName: 'x.md' })),
   };
 });
 
@@ -30,7 +32,8 @@ vi.mock('@/plugins/wifi-direct', () => {
       initialize: ok,
       createGroup: ok,
       removeGroup: ok,
-      discoverPeers: ok,
+      discoverPeers: plugin.discoverPeers,
+      sendFile: plugin.sendFile,
       stopPeerDiscovery: ok,
       stopFileServer: ok,
       disconnect: ok,
@@ -44,12 +47,24 @@ vi.mock('@/plugins/wifi-direct', () => {
   };
 });
 
+vi.mock('@capacitor/filesystem', () => ({
+  Directory: { Data: 'DATA', Cache: 'CACHE' },
+  Encoding: { UTF8: 'utf8' },
+  Filesystem: {
+    writeFile: vi.fn(async () => ({ uri: 'file:///cache/x.md' })),
+    getUri: vi.fn(async () => ({ uri: 'file:///cache/x.md' })),
+    deleteFile: vi.fn(async () => undefined),
+    rmdir: vi.fn(async () => undefined),
+  },
+}));
+
 vi.mock('@ionic/vue', () => {
   const overlay = { create: vi.fn(async () => ({ present: vi.fn() })) };
   return { toastController: overlay, alertController: overlay };
 });
 
 import { useWifiDirectShare } from '@/composables/useWifiDirectShare';
+import { useDebugLogger } from '@/composables/useDebugLogger';
 import { useFileStore } from '@/stores/fileStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { ensureMarkdownExtension, sanitizeFileName } from '@/utils/markdown';
@@ -70,6 +85,8 @@ beforeEach(() => {
   setActivePinia(createPinia());
   localStorage.clear();
   plugin.active.clear();
+  plugin.discoverPeers.mockClear();
+  plugin.sendFile.mockClear();
   vi.useRealTimers();
 });
 
@@ -118,6 +135,119 @@ describe('Wi-Fi Direct sharing', () => {
     expect(received.content).toBe('# hi');
     expect(received.name).toMatch(/\.md$/);
     expect(received.name).not.toContain('markdown_');
+  });
+});
+
+describe('sending', () => {
+  it('sends once per connection and allows sending again after reconnecting', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('send');
+    await vi.runAllTimersAsync();
+    await started;
+    await plugin.emit('connectionChanged', { groupFormed: true, isGroupOwner: false, groupOwnerAddress: '192.168.49.1' });
+
+    // A tap can arrive as both touchend and click; only one transfer must start.
+    await Promise.all([share.sendMarkdown('# hi'), share.sendMarkdown('# hi')]);
+    expect(plugin.sendFile).toHaveBeenCalledTimes(1);
+    expect(share.hasSent.value).toBe(true);
+
+    await share.sendMarkdown('# hi');
+    expect(plugin.sendFile).toHaveBeenCalledTimes(1);
+
+    await plugin.emit('connectionChanged', { groupFormed: false, isGroupOwner: false, groupOwnerAddress: null });
+    await plugin.emit('connectionChanged', { groupFormed: true, isGroupOwner: false, groupOwnerAddress: '192.168.49.1' });
+    expect(share.hasSent.value).toBe(false);
+    await share.sendMarkdown('# hi');
+    expect(plugin.sendFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows retrying after a failed send', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('send');
+    await vi.runAllTimersAsync();
+    await started;
+    await plugin.emit('connectionChanged', { groupFormed: true, isGroupOwner: false, groupOwnerAddress: '192.168.49.1' });
+
+    plugin.sendFile.mockRejectedValueOnce(new Error('reset'));
+    await share.sendMarkdown('# hi');
+    expect(share.hasSent.value).toBe(false);
+    expect(share.isSending.value).toBe(false);
+    await share.sendMarkdown('# hi');
+    expect(plugin.sendFile).toHaveBeenCalledTimes(2);
+    expect(share.hasSent.value).toBe(true);
+  });
+});
+
+describe('peer discovery', () => {
+  it('keeps the receiver discoverable by running peer discovery as Group Owner', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('receive');
+    await vi.runAllTimersAsync();
+    await started;
+    expect(plugin.discoverPeers).toHaveBeenCalled();
+  });
+
+  it('restarts discovery when Android stops it, until sharing stops', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('send');
+    await vi.runAllTimersAsync();
+    await started;
+    plugin.discoverPeers.mockClear();
+
+    await plugin.emit('discoveryStateChanged', { discovering: false });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(plugin.discoverPeers).toHaveBeenCalledTimes(1);
+
+    // Connected senders do not need discovery any more.
+    await plugin.emit('connectionChanged', { groupFormed: true, isGroupOwner: false, groupOwnerAddress: '192.168.49.1' });
+    await plugin.emit('discoveryStateChanged', { discovering: false });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(plugin.discoverPeers).toHaveBeenCalledTimes(1);
+
+    // A dropped connection resumes the search.
+    await plugin.emit('connectionChanged', { groupFormed: false, isGroupOwner: false, groupOwnerAddress: null });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(plugin.discoverPeers).toHaveBeenCalledTimes(2);
+
+    await plugin.emit('discoveryStateChanged', { discovering: false });
+    const stop = share.stopSharing();
+    await vi.runAllTimersAsync();
+    await stop;
+    expect(plugin.discoverPeers).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears the stale peer list and searches again on rescan', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('send');
+    await vi.runAllTimersAsync();
+    await started;
+    await plugin.emit('peersChanged', { peers: [{ deviceName: 'old', deviceAddress: 'aa', primaryDeviceType: '', status: 'available' }] });
+    expect(share.peers.value).toHaveLength(1);
+    plugin.discoverPeers.mockClear();
+
+    await share.rescanPeers();
+    expect(share.peers.value).toHaveLength(0);
+    expect(plugin.discoverPeers).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('debug log', () => {
+  it('records native log lines, including those sent during initialize', async () => {
+    const share = mountShare();
+    vi.useFakeTimers();
+    const started = share.startSharing('send');
+    await vi.runAllTimersAsync();
+    await started;
+    await plugin.emit('nativeLog', { level: 'warning', message: 'Group info: frequency=5180 MHz' });
+
+    const text = useDebugLogger().getFormattedLogs();
+    expect(text).toContain('[WARNING] [Native]');
+    expect(text).toContain('frequency=5180 MHz');
   });
 });
 

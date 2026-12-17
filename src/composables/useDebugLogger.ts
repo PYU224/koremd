@@ -13,7 +13,7 @@ export interface LogEntry {
 // グローバルなログストレージ
 const logEntries = ref<LogEntry[]>([]);
 const isLogging = ref(true);
-const maxLogEntries = 1000; // メモリ節約のため上限を設定
+const maxLogEntries = 5000; // メモリ節約のため上限を設定（ネイティブ側のログも含むため多め）
 
 /**
  * デバッグログ管理用のComposable

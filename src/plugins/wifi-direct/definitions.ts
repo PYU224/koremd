@@ -57,7 +57,11 @@ export interface WifiDirectPlugin {
   /**
    * Create a Wi-Fi Direct group with this device as the Group Owner
    */
-  createGroup(): Promise<{ success: boolean }>;
+  createGroup(): Promise<{
+    success: boolean;
+    /** '2.4GHz' when the preferred band was accepted, 'auto' when Android chose it */
+    band?: '2.4GHz' | 'auto';
+  }>;
 
   /**
    * Remove the current Wi-Fi Direct group
@@ -86,6 +90,22 @@ export interface WifiDirectPlugin {
   addListener(
     eventName: 'wifiP2pStateChanged',
     listenerFunc: (data: WifiP2pStateChangedEvent) => void
+  ): Promise<PluginListenerHandle>;
+
+  /**
+   * Native log lines, forwarded for the in-app debug log
+   */
+  addListener(
+    eventName: 'nativeLog',
+    listenerFunc: (data: NativeLogEvent) => void
+  ): Promise<PluginListenerHandle>;
+
+  /**
+   * Listen for peer discovery starting or stopping
+   */
+  addListener(
+    eventName: 'discoveryStateChanged',
+    listenerFunc: (data: DiscoveryStateChangedEvent) => void
   ): Promise<PluginListenerHandle>;
 
   /**
@@ -146,6 +166,15 @@ export interface WifiP2pDevice {
 
 export interface WifiP2pStateChangedEvent {
   enabled: boolean;
+}
+
+export interface NativeLogEvent {
+  level: 'debug' | 'warning' | 'error';
+  message: string;
+}
+
+export interface DiscoveryStateChangedEvent {
+  discovering: boolean;
 }
 
 export interface PeersChangedEvent {

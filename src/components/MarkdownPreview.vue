@@ -30,9 +30,30 @@ const renderedContent = computed(() => renderMarkdown(props.content));
   width: 100%;
   padding: 16px;
   overflow-y: auto;
-  /* br stays within a line box; paragraphs get a separate block gap. */
-  line-height: 1.6;
+  /*
+   * Spacing, from tightest to widest:
+   *   <br> line break   -> --md-br-gap      (lines are .md-line blocks, see groupBrLines)
+   *   wrapped long line -> --md-line-height
+   *   blank line (new paragraph) -> --md-paragraph-gap
+   */
+  --md-line-height: 1.6;
+  --md-br-gap: -0.25em;
+  --md-paragraph-gap: 1.75em;
+  line-height: var(--md-line-height);
   overflow-wrap: anywhere;
+}
+
+.markdown-preview :deep(.md-line) {
+  display: block;
+}
+
+.markdown-preview :deep(.md-line + .md-line) {
+  margin-top: var(--md-br-gap);
+}
+
+/* An empty line from consecutive <br> tags keeps one line of height. */
+.markdown-preview :deep(.md-line-empty) {
+  min-height: calc(var(--md-line-height) * 1em);
 }
 
 .markdown-preview :deep(h1) {
@@ -74,7 +95,7 @@ const renderedContent = computed(() => renderMarkdown(props.content));
 }
 
 .markdown-preview :deep(p) {
-  margin: 0 0 1.5em;
+  margin: 0 0 var(--md-paragraph-gap);
 }
 
 /* The app-wide font rule otherwise overrides the selected preview font. */

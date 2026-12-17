@@ -48,6 +48,14 @@ export function useWifiDirectShare() {
   const eventLog = ref<EventLog[]>([]);
   const currentMode = ref<'send' | 'receive' | null>(null); // ✅ 修正: デフォルトをnullに
   const isServerStarting = ref(false); // ✅ 追加: サーバー起動中フラグ
+  // 送信中/送信済み: 二重送信を防ぐ。新しい接続・切断・共有停止でリセットする
+  const isSending = ref(false);
+  const hasSent = ref(false);
+
+  // Android ends peer discovery by itself (about 2 minutes, or when a group forms).
+  // While the share screen is open we start it again so the peers keep finding each other.
+  const DISCOVERY_RESTART_DELAY_MS = 3000;
+  let discoveryRestartTimer: ReturnType<typeof setTimeout> | null = null;
 
   // addListener() returns a Promise, so keep the promises and await them on removal.
   const listeners: Promise<PluginListenerHandle>[] = [];
@@ -79,6 +87,74 @@ export function useWifiDirectShare() {
     // ✅ 詳細ログも記録（ファイル出力用）
     const logLevel = type === 'success' ? 'info' : type;
     debugLogger.addLog(logLevel, 'WiFiDirect', message, data);
+  }
+
+  // 受信側(Group Owner)は相手から見つけてもらうため常に、送信側は未接続の間だけ検索を続ける
+  function shouldKeepDiscovering(): boolean {
+    if (!isSharing.value) return false;
+    if (isGroupOwner.value || currentMode.value === 'receive') return true;
+    return !isConnected.value;
+  }
+
+  function clearDiscoveryRestart() {
+    if (discoveryRestartTimer) {
+      clearTimeout(discoveryRestartTimer);
+      discoveryRestartTimer = null;
+    }
+  }
+
+  function scheduleDiscoveryRestart(delay = DISCOVERY_RESTART_DELAY_MS) {
+    clearDiscoveryRestart();
+    discoveryRestartTimer = setTimeout(async () => {
+      discoveryRestartTimer = null;
+      if (!shouldKeepDiscovering()) return;
+      try {
+        await WifiDirect.discoverPeers();
+        debugLogger.addLog('info', 'WiFiDirect', 'Peer discovery restarted');
+      } catch (err: any) {
+        debugLogger.addLog('warning', 'WiFiDirect', 'Peer discovery restart failed', { error: err?.message });
+        // BUSY などは一時的なことが多いので、少し間を置いて再試行する
+        scheduleDiscoveryRestart(DISCOVERY_RESTART_DELAY_MS * 3);
+      }
+    }, delay);
+  }
+
+  // ピア検索を開始（"System is busy" 対策でリトライあり）
+  async function startDiscoveryWithRetry(): Promise<void> {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await WifiDirect.discoverPeers();
+        debugLogger.addLog('info', 'WiFiDirect', `discoverPeers succeeded on attempt ${attempt}`);
+        return;
+      } catch (err: any) {
+        debugLogger.addLog('warning', 'WiFiDirect', `discoverPeers attempt ${attempt} failed`, { error: err.message });
+        if (attempt < 3) {
+          await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+        } else {
+          throw err;
+        }
+      }
+    }
+  }
+
+  // 「再検索」: 古い一覧を消して検索をやり直す
+  async function rescanPeers(): Promise<void> {
+    if (!isSharing.value) return;
+    clearDiscoveryRestart();
+    peers.value = [];
+    error.value = null;
+    addLog('info', t('nearbyShare.systemMessages.searchingDevices'));
+    progress.value = { status: 'discovering', message: t('nearbyShare.systemMessages.searchingDevices') };
+    try {
+      await WifiDirect.stopPeerDiscovery();
+    } catch {
+      // 検索していなければ失敗するので無視
+    }
+    try {
+      await startDiscoveryWithRetry();
+    } catch (err: any) {
+      error.value = err?.message || t('nearbyShare.systemMessages.startFailedGeneric');
+    }
   }
 
   // 利用可能かチェック
@@ -119,6 +195,23 @@ export function useWifiDirectShare() {
     });
     listeners.push(peersListener);
 
+    // ネイティブ側のログをデバッグログに取り込む（「デバッグログを書き出す」で確認できる）
+    const nativeLogListener = WifiDirect.addListener('nativeLog', (data) => {
+      debugLogger.addLog(data.level, 'Native', data.message);
+    });
+    listeners.push(nativeLogListener);
+
+    // 検索の開始/停止イベント: 止まったら必要に応じて再開する
+    const discoveryListener = WifiDirect.addListener('discoveryStateChanged', (data) => {
+      debugLogger.addLog('debug', 'WiFiDirect', 'discoveryStateChanged', data);
+      if (data.discovering) {
+        clearDiscoveryRestart();
+      } else if (shouldKeepDiscovering()) {
+        scheduleDiscoveryRestart();
+      }
+    });
+    listeners.push(discoveryListener);
+
     // 接続変更イベント
     let isProcessingConnection = false; // ✅ 追加: 重複処理を防ぐフラグ
     let hasShownRoleAlert = false; // ✅ 追加: 役割変更アラートの重複表示を防ぐ
@@ -138,6 +231,10 @@ export function useWifiDirectShare() {
         isProcessingConnection = true; // ✅ 処理開始
       }
 
+      // 接続が切れた、または新たに接続したら、もう一度送信できるようにする
+      if (!data.groupFormed || !isConnected.value) {
+        hasSent.value = false;
+      }
       isConnected.value = data.groupFormed;
       isGroupOwner.value = data.isGroupOwner;
       groupOwnerAddress.value = data.groupOwnerAddress;
@@ -224,6 +321,11 @@ export function useWifiDirectShare() {
         };
         isProcessingConnection = false; // ✅ リセット
         hasShownRoleAlert = false; // ✅ リセット
+
+        // 切断後は相手を探し直せるよう検索を再開する
+        if (shouldKeepDiscovering()) {
+          scheduleDiscoveryRestart();
+        }
       }
     });
     listeners.push(connectionListener);
@@ -401,20 +503,20 @@ export function useWifiDirectShare() {
       addLog('info', t('nearbyShare.systemMessages.initializing'));
       progress.value = { status: 'discovering', message: t('nearbyShare.systemMessages.initializing') };
 
+      // イベントリスナーをセットアップ（initialize中のネイティブログも記録するため先に登録）
+      await setupListeners();
+
       // Wi-Fi Directを初期化
       await WifiDirect.initialize();
-      
-      // イベントリスナーをセットアップ
-      await setupListeners();
 
       // ✅ 受信モード: Autonomous Group Owner として起動し、接続を待つ
       if (mode === 'receive') {
         debugLogger.addLog('info', 'WiFiDirect', 'Creating Autonomous Group Owner for receive mode');
         
         try {
-          await WifiDirect.createGroup();
+          const group = await WifiDirect.createGroup();
           addLog('success', t('nearbyShare.systemMessages.groupOwnerStarted'));
-          debugLogger.addLog('info', 'WiFiDirect', 'Autonomous GO created successfully');
+          debugLogger.addLog('info', 'WiFiDirect', 'Autonomous GO created successfully', { band: group.band });
         } catch (err: any) {
           console.warn('Failed to create Autonomous GO, falling back to negotiation:', err);
           debugLogger.addLog('warning', 'WiFiDirect', 'Autonomous GO failed, using negotiation', {
@@ -422,30 +524,24 @@ export function useWifiDirectShare() {
           });
         }
 
-        // ✅ 受信モードでは discoverPeers は不要
-        // GOとして起動済みなので、相手デバイスが接続してくるのを待つだけ
         // initialize()の後処理が終わるまで少し待機
         await new Promise(resolve => setTimeout(resolve, 800));
-        debugLogger.addLog('info', 'WiFiDirect', 'Receive mode: waiting for incoming connections (discoverPeers skipped)');
+
+        // 受信側も検索を行う。Group Ownerは検索中(listen状態)でないと送信側から
+        // 見つからないことがある。特に2回目以降はグループがWi-Fiルーターと同じ
+        // チャンネル(5GHz等)で作られ、送信側の検索対象外になりやすい
+        try {
+          await startDiscoveryWithRetry();
+        } catch (err: any) {
+          debugLogger.addLog('warning', 'WiFiDirect', 'Receive mode: discoverPeers failed, will retry', { error: err?.message });
+          scheduleDiscoveryRestart();
+        }
+        debugLogger.addLog('info', 'WiFiDirect', 'Receive mode: waiting for incoming connections');
 
       } else {
         // ✅ 送信モード: ピア検索（"System is busy" 対策でリトライあり）
         addLog('info', t('nearbyShare.systemMessages.searchingDevices'));
-
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          try {
-            await WifiDirect.discoverPeers();
-            debugLogger.addLog('info', 'WiFiDirect', `discoverPeers succeeded on attempt ${attempt}`);
-            break;
-          } catch (err: any) {
-            debugLogger.addLog('warning', 'WiFiDirect', `discoverPeers attempt ${attempt} failed`, { error: err.message });
-            if (attempt < 3) {
-              await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
-            } else {
-              throw err;
-            }
-          }
-        }
+        await startDiscoveryWithRetry();
       }
 
       // ✅ 削除: isSharing.value = true; (既にチェック直後に設定済み)
@@ -487,6 +583,7 @@ export function useWifiDirectShare() {
       addLog('info', t('nearbyShare.systemMessages.stopping'));
       
       // リスナーを先に削除
+      clearDiscoveryRestart();
       await removeListeners();
       
       // サーバーを停止
@@ -523,6 +620,7 @@ export function useWifiDirectShare() {
       currentMode.value = null; // ✅ 追加: currentModeをnullにリセット
       progress.value = { status: 'idle', message: '' };
       isServerStarting.value = false;  // ✅ サーバー起動フラグをリセット
+      hasSent.value = false;
 
       // 少し待機してから完了通知
       await new Promise(resolve => setTimeout(resolve, 500));
@@ -634,6 +732,15 @@ export function useWifiDirectShare() {
       groupOwnerAddress: groupOwnerAddress.value
     });
 
+    if (isSending.value || hasSent.value) {
+      // ボタンの連打や、touchend と click の両方からの呼び出しを無視する
+      debugLogger.addLog('info', 'WiFiDirect', 'Send ignored: already sending or sent', {
+        isSending: isSending.value,
+        hasSent: hasSent.value
+      });
+      return;
+    }
+
     if (!content) {
       error.value = t('nearbyShare.errors.noContent');
       debugLogger.addLog('error', 'WiFiDirect', 'No content to send');
@@ -657,6 +764,7 @@ export function useWifiDirectShare() {
       return;
     }
 
+    isSending.value = true;
     try {
       addLog('info', t('nearbyShare.systemMessages.sendingFile'), { 
         contentLength: content.length,
@@ -705,6 +813,7 @@ export function useWifiDirectShare() {
         port: 8988
       });
 
+      hasSent.value = true;
       addLog('success', t('nearbyShare.systemMessages.sendSuccess'), { fileName });
       debugLogger.addLog('info', 'WiFiDirect', 'File sent successfully', { fileName });
       progress.value = { 
@@ -744,6 +853,8 @@ export function useWifiDirectShare() {
         buttons: ['OK']
       });
       await alert.present();
+    } finally {
+      isSending.value = false;
     }
   }
 
@@ -758,6 +869,7 @@ export function useWifiDirectShare() {
 
   // クリーンアップ
   onUnmounted(() => {
+    clearDiscoveryRestart();
     void removeListeners();
     if (isSharing.value) {
       stopSharing();
@@ -777,6 +889,9 @@ export function useWifiDirectShare() {
     startSharing,
     stopSharing,
     connectToDevice,
+    rescanPeers,
+    isSending,
+    hasSent,
     sendMarkdown,
     formatBytes,
     debugLogger, // ✅ 追加: デバッグロガーをエクスポート

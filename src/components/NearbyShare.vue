@@ -73,7 +73,7 @@
             <div v-if="!isGroupOwner" class="send-action-section">
               <ion-chip color="success" class="connection-status-chip">
                 <ion-icon :icon="cloudDownload"></ion-icon>
-                <ion-label>✅ {{ t('nearbyShare.connectionComplete') }}</ion-label>
+                <ion-label>{{ t('nearbyShare.connectionComplete') }}</ion-label>
               </ion-chip>
 
               <p class="connection-ready-message">
@@ -89,13 +89,17 @@
                 @touchstart="handleSendTouchStart"
                 @touchend="handleSendTouchEnd"
                 @pointerdown="handleSendPointerDown"
-                :disabled="!markdownContent || progress.status === 'transferring'"
+                :disabled="!markdownContent || isSending || hasSent"
                 :class="['primary-send-button', isConnected ? 'button-ready' : 'button-preparing']"
                 style="pointer-events: auto !important; touch-action: manipulation !important; z-index: 9999 !important; position: relative !important;"
               >
                 <ion-icon :icon="send" slot="start"></ion-icon>
-                <strong>{{ isConnected ? t('nearbyShare.tapToSend') : t('nearbyShare.connecting') }}</strong>
+                <strong>{{ hasSent ? t('nearbyShare.alreadySent') : isConnected ? t('nearbyShare.tapToSend') : t('nearbyShare.connecting') }}</strong>
               </ion-button>
+
+              <ion-text v-if="hasSent" color="medium">
+                <p class="content-preview"><small>{{ t('nearbyShare.sentHint') }}</small></p>
+              </ion-text>
 
               <ion-text v-if="markdownContent" color="medium">
                 <p class="content-preview">
@@ -189,6 +193,18 @@
             <p>{{ t('nearbyShare.searching') }}</p>
           </div>
 
+          <!-- 再検索（送信側・未接続時）: 相手が見つからない、または一覧が古いときに使う -->
+          <ion-button
+            v-if="!isConnected && !isGroupOwner"
+            expand="block"
+            fill="outline"
+            class="rescan-button"
+            @click="rescanPeers"
+          >
+            <ion-icon :icon="refresh" slot="start"></ion-icon>
+            {{ t('nearbyShare.rescan') }}
+          </ion-button>
+
           <!-- エラー表示 -->
           <ion-card v-if="error" color="danger" class="error-card">
             <ion-card-content>
@@ -212,6 +228,14 @@
             </p>
           </div>
         </ion-card-content>
+      </div>
+
+      <!-- 不具合調査用: JSとネイティブ側のログをテキストで書き出して共有する -->
+      <div class="debug-log-section">
+        <ion-button fill="clear" size="small" color="medium" @click="handleExportLogs">
+          <ion-icon :icon="documentTextOutline" slot="start"></ion-icon>
+          {{ t('nearbyShare.exportLogs') }}
+        </ion-button>
       </div>
     </ion-card>
   </ion-content>
@@ -256,6 +280,8 @@ import {
   checkmarkCircle,
   warningOutline,
   closeCircle,
+  refresh,
+  documentTextOutline,
 } from 'ionicons/icons';
 import { useWifiDirectShare } from '@/composables/useWifiDirectShare';
 
@@ -282,6 +308,9 @@ const {
   currentMode,
   startSharing,
   connectToDevice,
+  rescanPeers,
+  isSending,
+  hasSent,
   sendMarkdown,
   stopSharing,
   formatBytes,
@@ -400,6 +429,22 @@ watch(showSendButton, (newVal) => {
 });
 
 // ✅ ログ出力ハンドラ
+const handleExportLogs = async () => {
+  try {
+    await debugLogger.exportLogs();
+  } catch (err: any) {
+    // Closing the share sheet is not an error.
+    if (/cancel/i.test(err?.message || '')) return;
+    const toast = await toastController.create({
+      message: t('nearbyShare.exportLogsFailed', { error: err?.message || String(err) }),
+      duration: 3000,
+      position: 'bottom',
+      color: 'danger',
+    });
+    await toast.present();
+  }
+};
+
 const handleStart = async () => {
   const timestamp = new Date().toISOString();
   const clickId = Math.random().toString(36).substr(2, 9);
@@ -629,6 +674,16 @@ ion-segment-button {
   margin-top: 4px;
 }
 
+.debug-log-section {
+  display: flex;
+  justify-content: center;
+  padding: 0 0 8px;
+}
+
+.rescan-button {
+  margin-top: 8px;
+}
+
 .no-devices {
   text-align: center;
   padding: 40px 20px;
@@ -743,7 +798,8 @@ ion-segment-button {
   touch-action: manipulation !important;
   user-select: none; /* テキスト選択を防止 */
   -webkit-tap-highlight-color: rgba(0,0,0,0.1); /* タップ時のハイライト */
-  transition: all 0.3s ease; /* スムーズな色変化 */
+  /* 影はボタン本体(--box-shadow)に付ける。ホスト要素に box-shadow / padding /
+     transform を付けると、送信中の無効化→再有効化で白い枠と本体がずれて描画される */
 }
 
 /* ✅ 接続前の準備中状態（薄い色） */
@@ -752,7 +808,7 @@ ion-segment-button {
   --background-hover: #a5d6a7;
   --background-activated: #a5d6a7;
   --color: #2e7d32; /* 濃い緑の文字 */
-  box-shadow: 0 2px 6px rgba(76, 175, 80, 0.2); /* 薄い影 */
+  --box-shadow: 0 2px 6px rgba(76, 175, 80, 0.2); /* 薄い影 */
   opacity: 0.7;
 }
 
@@ -762,20 +818,8 @@ ion-segment-button {
   --background-hover: #1b5e20; /* さらに濃く */
   --background-activated: #0d3d14; /* 最も濃く */
   --color: white; /* 白いテキスト */
-  box-shadow: 0 4px 12px rgba(76, 175, 80, 0.6); /* 濃い影 */
+  --box-shadow: 0 4px 12px rgba(76, 175, 80, 0.6); /* 濃い影 */
   opacity: 1;
-  animation: pulse-ready 2s infinite; /* 脈動アニメーション */
-}
-
-@keyframes pulse-ready {
-  0%, 100% {
-    box-shadow: 0 4px 12px rgba(76, 175, 80, 0.6);
-    transform: scale(1);
-  }
-  50% {
-    box-shadow: 0 6px 20px rgba(76, 175, 80, 0.8);
-    transform: scale(1.02);
-  }
 }
 
 .primary-send-button ion-icon {
@@ -787,16 +831,6 @@ ion-segment-button {
 /* タップ可能であることを強調 */
 .primary-send-button:not([disabled]) {
   cursor: pointer;
-  padding: 20px;
-}
-
-@keyframes pulse {
-  0%, 100% {
-    box-shadow: 0 4px 12px rgba(76, 175, 80, 0.4);
-  }
-  50% {
-    box-shadow: 0 4px 20px rgba(76, 175, 80, 0.6);
-  }
 }
 
 /* スクロール可能なコンテンツ */
