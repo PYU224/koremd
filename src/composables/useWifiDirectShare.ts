@@ -507,9 +507,9 @@ export function useWifiDirectShare() {
         debugLogger.addLog('info', 'WiFiDirect', 'Creating Autonomous Group Owner for receive mode');
         
         try {
-          await WifiDirect.createGroup();
+          const group = await WifiDirect.createGroup();
           addLog('success', t('nearbyShare.systemMessages.groupOwnerStarted'));
-          debugLogger.addLog('info', 'WiFiDirect', 'Autonomous GO created successfully');
+          debugLogger.addLog('info', 'WiFiDirect', 'Autonomous GO created successfully', { band: group.band });
         } catch (err: any) {
           console.warn('Failed to create Autonomous GO, falling back to negotiation:', err);
           debugLogger.addLog('warning', 'WiFiDirect', 'Autonomous GO failed, using negotiation', {

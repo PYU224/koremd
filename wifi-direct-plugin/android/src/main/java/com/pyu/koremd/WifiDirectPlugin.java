@@ -127,45 +127,6 @@ public class WifiDirectPlugin extends Plugin {
             // サーバーを停止
             stopFileServerInternal();
             
-            // 既存の接続をキャンセル
-            manager.cancelConnect(channel, new WifiP2pManager.ActionListener() {
-                @Override
-                public void onSuccess() {
-                    nativeLog("d", "✅ Cancelled any pending connections");
-                }
-                
-                @Override
-                public void onFailure(int reason) {
-                    nativeLog("d", "ℹ️ No pending connection to cancel");
-                }
-            });
-            
-            // ピア検索を停止
-            manager.stopPeerDiscovery(channel, new WifiP2pManager.ActionListener() {
-                @Override
-                public void onSuccess() {
-                    nativeLog("d", "✅ Peer discovery stopped");
-                }
-                
-                @Override
-                public void onFailure(int reason) {
-                    nativeLog("d", "ℹ️ No peer discovery to stop: " + getErrorMessage(reason));
-                }
-            });
-            
-            // グループを削除
-            manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
-                @Override
-                public void onSuccess() {
-                    nativeLog("d", "✅ Existing group removed");
-                }
-                
-                @Override
-                public void onFailure(int reason) {
-                    nativeLog("d", "ℹ️ No existing group to remove: " + getErrorMessage(reason));
-                }
-            });
-            
             // 状態をリセット
             connectionInfo = null;
             isGroupOwner = false;
@@ -173,15 +134,65 @@ public class WifiDirectPlugin extends Plugin {
             isServerRunning.set(false);
             isServerStarting.set(false);  // 🔧 起動中フラグもリセット
             
-            // クリーンアップ完了後に少し待機してから初期化を完了
-            nativeLog("d", "⏳ Waiting 2 seconds for cleanup to complete...");
-            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                completeInitialization(call);
-            }, 2000); // 2秒待機
+            // 既存の接続キャンセル → ピア検索停止 → グループ削除 を順番に実行する。
+            // 同時に投げると後の要求が BUSY で失敗し、古いグループが残ることがある。
+            cleanUpSequentially(() -> {
+                // クリーンアップ完了後に少し待機してから初期化を完了
+                nativeLog("d", "⏳ Waiting 1 second for cleanup to settle...");
+                new Handler(Looper.getMainLooper()).postDelayed(() -> completeInitialization(call), 1000);
+            });
             return;
         }
         
         completeInitialization(call);
+    }
+
+    private void cleanUpSequentially(Runnable done) {
+        manager.cancelConnect(channel, new WifiP2pManager.ActionListener() {
+            @Override
+            public void onSuccess() {
+                nativeLog("d", "✅ Cancelled any pending connections");
+                stopDiscoveryForCleanup(done);
+            }
+
+            @Override
+            public void onFailure(int reason) {
+                nativeLog("d", "ℹ️ No pending connection to cancel");
+                stopDiscoveryForCleanup(done);
+            }
+        });
+    }
+
+    private void stopDiscoveryForCleanup(Runnable done) {
+        manager.stopPeerDiscovery(channel, new WifiP2pManager.ActionListener() {
+            @Override
+            public void onSuccess() {
+                nativeLog("d", "✅ Peer discovery stopped");
+                removeGroupForCleanup(done);
+            }
+
+            @Override
+            public void onFailure(int reason) {
+                nativeLog("d", "ℹ️ No peer discovery to stop: " + getErrorMessage(reason));
+                removeGroupForCleanup(done);
+            }
+        });
+    }
+
+    private void removeGroupForCleanup(Runnable done) {
+        manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
+            @Override
+            public void onSuccess() {
+                nativeLog("d", "✅ Existing group removed");
+                done.run();
+            }
+
+            @Override
+            public void onFailure(int reason) {
+                nativeLog("d", "ℹ️ No existing group to remove: " + getErrorMessage(reason));
+                done.run();
+            }
+        });
     }
 
     // 初期化完了処理を分離
@@ -492,18 +503,43 @@ public class WifiDirectPlugin extends Plugin {
             return;
         }
         
-        nativeLog("d", "🏗️ Creating Autonomous Group Owner...");
-        
+        // A group on 5 GHz (Android follows the connected router's channel) is often not
+        // found by peers searching 2.4 GHz social channels, so ask for 2.4 GHz first.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            WifiP2pConfig config;
+            try {
+                config = buildTwoGhzGroupConfig();
+            } catch (RuntimeException e) {
+                nativeLog("w", "Could not build a 2.4 GHz group config, using the default", e);
+                createDefaultGroup(call);
+                return;
+            }
+            nativeLog("d", "🏗️ Creating Autonomous Group Owner on 2.4 GHz...");
+            manager.createGroup(channel, config, new WifiP2pManager.ActionListener() {
+                @Override
+                public void onSuccess() {
+                    onGroupCreated(call, "2.4GHz");
+                }
+
+                @Override
+                public void onFailure(int reason) {
+                    nativeLog("w", "⚠️ 2.4 GHz group failed: " + getErrorMessage(reason)
+                        + " (reason code: " + reason + "), retrying with the default band");
+                    // Let the previous request settle before asking again.
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> createDefaultGroup(call), 500);
+                }
+            });
+            return;
+        }
+        createDefaultGroup(call);
+    }
+
+    private void createDefaultGroup(PluginCall call) {
+        nativeLog("d", "🏗️ Creating Autonomous Group Owner (default band)...");
         manager.createGroup(channel, new WifiP2pManager.ActionListener() {
             @Override
             public void onSuccess() {
-                nativeLog("d", "✅ Autonomous Group Owner created successfully");
-                nativeLog("d", "📡 This device is now a Group Owner (Server)");
-                nativeLog("d", "⏳ Waiting for other devices to connect...");
-                
-                JSObject result = new JSObject();
-                result.put("success", true);
-                call.resolve(result);
+                onGroupCreated(call, "auto");
             }
             
             @Override
@@ -513,6 +549,35 @@ public class WifiDirectPlugin extends Plugin {
                 call.reject("Failed to create Group Owner: " + errorMsg);
             }
         });
+    }
+
+    private void onGroupCreated(PluginCall call, String band) {
+        nativeLog("d", "✅ Autonomous Group Owner created successfully (band: " + band + ")");
+        nativeLog("d", "📡 This device is now a Group Owner (Server)");
+        nativeLog("d", "⏳ Waiting for other devices to connect...");
+
+        JSObject result = new JSObject();
+        result.put("success", true);
+        result.put("band", band);
+        call.resolve(result);
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private WifiP2pConfig buildTwoGhzGroupConfig() {
+        // Android requires "DIRECT-xy" network names; peers still join through the normal
+        // Wi-Fi Direct connect flow, so this passphrase is never shown or shared.
+        String alphanumeric = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        java.security.SecureRandom random = new java.security.SecureRandom();
+        StringBuilder suffix = new StringBuilder();
+        for (int i = 0; i < 2; i++) suffix.append(alphanumeric.charAt(random.nextInt(alphanumeric.length())));
+        StringBuilder passphrase = new StringBuilder();
+        for (int i = 0; i < 16; i++) passphrase.append(alphanumeric.charAt(random.nextInt(alphanumeric.length())));
+
+        return new WifiP2pConfig.Builder()
+            .setNetworkName("DIRECT-" + suffix + "-KoreMD")
+            .setPassphrase(passphrase.toString())
+            .setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ)
+            .build();
     }
     
     // ✅ NEW: グループを削除
@@ -1087,7 +1152,10 @@ public class WifiDirectPlugin extends Plugin {
             nativeLog("d", "NetworkInfo isConnected: " + networkInfo.isConnected());
         }
         
-        if (networkInfo != null && networkInfo.isConnected()) {
+        if (networkInfo != null && networkInfo.getState() == NetworkInfo.State.CONNECTING) {
+            // Negotiation in progress: not connected yet, but not a disconnection either.
+            nativeLog("d", "Connection in progress, waiting for the group to form");
+        } else if (networkInfo != null && networkInfo.isConnected()) {
             nativeLog("d", "Network is connected, requesting connection info...");
             // 接続情報を取得
             manager.requestConnectionInfo(channel, info -> {

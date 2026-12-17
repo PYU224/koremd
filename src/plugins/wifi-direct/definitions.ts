@@ -57,7 +57,11 @@ export interface WifiDirectPlugin {
   /**
    * Create a Wi-Fi Direct group with this device as the Group Owner
    */
-  createGroup(): Promise<{ success: boolean }>;
+  createGroup(): Promise<{
+    success: boolean;
+    /** '2.4GHz' when the preferred band was accepted, 'auto' when Android chose it */
+    band?: '2.4GHz' | 'auto';
+  }>;
 
   /**
    * Remove the current Wi-Fi Direct group
